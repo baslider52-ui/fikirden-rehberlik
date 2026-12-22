@@ -48,16 +48,49 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import com.example.core.AppUpdateManager
 import com.example.core.AppVersion
-import com.example.ui.theme.NavyDeep
+import com.example.core.UpdateCheckResult
 import com.example.ui.theme.PureWhite
+import com.example.ui.theme.SemanticColors
+import kotlinx.coroutines.launch
 
 @Composable
 fun AboutScreen(
     onBack: () -> Unit,
+    updateResult: UpdateCheckResult = UpdateCheckResult.Idle,
+    onCheckUpdate: ((String) -> Unit)? = null,
+    onDownloadUpdate: (() -> Unit)? = null,
+    onOpenRelease: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var repoInput by remember { mutableStateOf("") }
+    var localStatus by remember { mutableStateOf<String?>(null) }
+    var localError by remember { mutableStateOf<String?>(null) }
+    var localResult by remember { mutableStateOf(updateResult) }
+
+    LaunchedEffect(updateResult) {
+        localResult = updateResult
+    }
+
+    LaunchedEffect(Unit) {
+        repoInput = AppUpdateManager.getConfiguredRepo(context)
+    }
 
     val currentVersion = remember {
         runCatching { AppVersion.parse("v${BuildConfig.VERSION_NAME}") }
@@ -155,7 +188,7 @@ fun AboutScreen(
                             Text(
                                 text = stringResource(R.string.app_name),
                                 style = MaterialTheme.typography.headlineSmall,
-                                color = NavyDeep,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center
                             )
@@ -178,13 +211,13 @@ fun AboutScreen(
                                     Icon(
                                         imageVector = Icons.Outlined.Verified,
                                         contentDescription = null,
-                                        tint = NavyDeep,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
                                         text = currentVersion.formatted(),
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = NavyDeep,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.testTag("about_version_text")
                                     )
@@ -240,6 +273,186 @@ fun AboutScreen(
                                 label = stringResource(R.string.about_format_label),
                                 value = stringResource(R.string.about_format_value)
                             )
+                        }
+                    }
+                }
+
+                // GitHub Releases Update Card
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.update_section_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = "GitHub Releases üzerinden yeni APK sürümleri otomatik kontrol edilir. (Gizli kaynak kodu yerine sadece sürümlerin yayınlandığı public bir depo girin.)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedTextField(
+                                value = repoInput,
+                                onValueChange = {
+                                    repoInput = it
+                                    localError = null
+                                },
+                                label = { Text(stringResource(R.string.update_repo_label)) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("github_repo_input")
+                            )
+
+                            val checking = localResult is UpdateCheckResult.Checking
+                            Button(
+                                onClick = {
+                                    localError = null
+                                    localStatus = null
+                                    scope.launch {
+                                        val saved = AppUpdateManager.saveConfiguredRepo(context, repoInput)
+                                        saved.onSuccess { cleanRepo ->
+                                            repoInput = cleanRepo
+                                            if (onCheckUpdate != null) {
+                                                onCheckUpdate(cleanRepo)
+                                            } else {
+                                                localResult = UpdateCheckResult.Checking
+                                                localResult = AppUpdateManager.checkForUpdate(context, cleanRepo)
+                                            }
+                                        }.onFailure { err ->
+                                            localError = err.message ?: "Geçersiz depo adı."
+                                        }
+                                    }
+                                },
+                                enabled = !checking,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("check_update_button")
+                            ) {
+                                if (checking) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Text(stringResource(R.string.update_check_button))
+                                }
+                            }
+
+                            when (val res = localResult) {
+                                is UpdateCheckResult.UpToDate -> Text(
+                                    text = "Güncelsiniz (${res.currentVersion}).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SemanticColors.successContent(),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                is UpdateCheckResult.UpdateAvailable -> {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Yeni sürüm bulundu: ${res.release.tagName}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                            if (res.release.releaseNotes.isNotBlank()) {
+                                                Text(
+                                                    text = res.release.releaseNotes.take(300),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                                )
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Button(
+                                                    onClick = {
+                                                        if (onDownloadUpdate != null) {
+                                                            onDownloadUpdate()
+                                                        } else {
+                                                            AppUpdateManager.startDownload(context, res.release)
+                                                                .onSuccess { localStatus = it }
+                                                                .onFailure { localError = it.message }
+                                                        }
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Text(stringResource(R.string.update_download_button))
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        if (onOpenRelease != null) {
+                                                            onOpenRelease()
+                                                        } else {
+                                                            AppUpdateManager.openInBrowser(context, res.release.htmlUrl)
+                                                        }
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp)
+                                                ) {
+                                                    Text(stringResource(R.string.update_open_release_button))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                is UpdateCheckResult.Error -> Text(
+                                    text = res.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                UpdateCheckResult.RepoNotConfigured -> Text(
+                                    text = "Otomatik kontrol için yukarıya GitHub deponuzu girin.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                else -> Unit
+                            }
+
+                            if (!localError.isNullOrBlank()) {
+                                Text(
+                                    text = localError.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            if (!localStatus.isNullOrBlank()) {
+                                Text(
+                                    text = localStatus.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SemanticColors.successContent()
+                                )
+                            }
                         }
                     }
                 }

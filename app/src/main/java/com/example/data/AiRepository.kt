@@ -348,10 +348,17 @@ class FirebaseAiRepository : AiRepository {
         for (att in attachments.take(5)) {
             try {
                 if (att.isPdf) {
-                    val bytes = context.contentResolver.openInputStream(att.uri)?.use { it.readBytes() }
-                    if (bytes != null && totalBytes + bytes.size < MAX_INLINE_BYTES) {
-                        totalBytes += bytes.size
-                        result.add(MediaPayload.PdfPart(bytes))
+                    val remaining = MAX_INLINE_BYTES - totalBytes
+                    if (remaining > 0) {
+                        val bytes = context.contentResolver.openInputStream(att.uri)?.use {
+                            readBytesUpTo(it, remaining)
+                        }
+                        if (bytes != null) {
+                            totalBytes += bytes.size
+                            result.add(MediaPayload.PdfPart(bytes))
+                        } else {
+                            Log.w(AI_TAG, "PDF dosyası boyut sınırını aştı veya okunamadı.")
+                        }
                     }
                 } else {
                     val decoded = decodeScaledBitmap(context, att.uri, maxDim = 1024)
@@ -367,10 +374,24 @@ class FirebaseAiRepository : AiRepository {
                     }
                 }
             } catch (e: Exception) {
-                Log.w(AI_TAG, "Dosya okunamadı: ${att.displayName}", e)
+                Log.w(AI_TAG, "Ek dosya okunamadı", e)
             }
         }
         return result
+    }
+
+    private fun readBytesUpTo(input: java.io.InputStream, maxBytes: Int): ByteArray? {
+        val buffer = ByteArray(8 * 1024)
+        val out = ByteArrayOutputStream()
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
     }
 
     private fun decodeScaledBitmap(context: Context, uri: Uri, maxDim: Int): Bitmap? {

@@ -192,3 +192,90 @@ test("LinkCode allows direct get but denies list scraping", async () => {
   await assertSucceeds(parentDb.collection("linkCodes").doc("FR84K29M").get());
   await assertFails(parentDb.collection("linkCodes").get());
 });
+
+test("Hardened rules block summary squatting, multi-UID parent injection, and unrelated bulk exam injection", async () => {
+  const now = new Date(Date.now() - 1000);
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const parentDb = testEnv.authenticatedContext(PARENT_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+
+  // Stranger cannot pre-create/squat student's summary
+  await assertFails(
+    strangerDb.collection("studentSummaries").doc(STUDENT_UID).set({
+      studentId: STUDENT_UID,
+      displayName: "Fake",
+      gradeLevel: 12,
+      gradeStage: "HIGH_SCHOOL",
+      averageNet: 0,
+      lastExamNet: 0,
+      lastExamName: "",
+      classRank: 0,
+      courseRank: 0,
+      generalEvaluation: "",
+      managerId: STRANGER_UID,
+      parentIds: [],
+      teacherIds: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Student creates own summary
+  await assertSucceeds(
+    studentDb.collection("studentSummaries").doc(STUDENT_UID).set({
+      studentId: STUDENT_UID,
+      displayName: "Elif Yilmaz",
+      gradeLevel: 12,
+      gradeStage: "HIGH_SCHOOL",
+      averageNet: 0,
+      lastExamNet: 0,
+      lastExamName: "",
+      classRank: 0,
+      courseRank: 0,
+      generalEvaluation: "",
+      parentIds: [],
+      teacherIds: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Parent cannot inject a third-party UID alongside their own
+  await assertFails(
+    parentDb.collection("studentSummaries").doc(STUDENT_UID).update({
+      parentIds: [PARENT_UID, STRANGER_UID],
+      updatedAt: now,
+    })
+  );
+
+  // Parent can add only their own UID
+  await assertSucceeds(
+    parentDb.collection("studentSummaries").doc(STUDENT_UID).update({
+      parentIds: [PARENT_UID],
+      updatedAt: now,
+    })
+  );
+
+  // Unrelated manager cannot inject an examSummary for a student not in their course
+  await assertFails(
+    strangerDb.collection("examSummaries").doc("fake_exam").set({
+      studentId: STUDENT_UID,
+      studentName: "Elif Yilmaz",
+      publisher: "Fake",
+      bookletName: "Fake",
+      examDate: "01.01.2026",
+      examType: "TYT",
+      totalNet: 100,
+      totalCorrect: 100,
+      totalWrong: 0,
+      totalBlank: 0,
+      subjectResults: [],
+      parentIds: [],
+      teacherIds: [],
+      managerId: STRANGER_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+

@@ -7,7 +7,17 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+
+private val ColorSurfaceLow = Color(0xFFF8FAFE)
+private val DarkPrimaryBlue = Color(0xFF74AEFF)
+private val DarkPrimaryContainer = Color(0xFF1A3A73)
+private val DarkOnPrimaryContainer = Color(0xFFEAF2FF)
+private val DarkSecondaryContainer = Color(0xFF142A52)
+private val DarkOnSecondaryContainer = Color(0xFFE2ECFF)
+private val DarkErrorColor = Color(0xFFFF8A80)
+private val DarkErrorContainer = Color(0xFF5A1616)
 
 private val LightColorScheme = lightColorScheme(
     primary = RoyalBlue,
@@ -17,7 +27,7 @@ private val LightColorScheme = lightColorScheme(
     secondary = NavyDeep,
     onSecondary = PureWhite,
     secondaryContainer = IceBlue,
-    onSecondaryContainer = NavyMid,
+    onSecondaryContainer = NavyDeep,
     tertiary = SkyBlue,
     onTertiary = NavyDeep,
     tertiaryContainer = IceBlue,
@@ -41,19 +51,19 @@ private val LightColorScheme = lightColorScheme(
     onErrorContainer = ErrorCrimson
 )
 
-private val ColorSurfaceLow get() = androidx.compose.ui.graphics.Color(0xFFF8FAFE)
-
 private val DarkColorScheme = darkColorScheme(
-    primary = SkyBlue,
+    primary = DarkPrimaryBlue,
     onPrimary = NavyDeep,
-    primaryContainer = RoyalBlueDark,
-    onPrimaryContainer = PureWhite,
-    secondary = RoyalBlue,
-    onSecondary = PureWhite,
-    secondaryContainer = DarkSurfaceHigh,
-    onSecondaryContainer = DarkTextPrimary,
+    primaryContainer = DarkPrimaryContainer,
+    onPrimaryContainer = DarkOnPrimaryContainer,
+    secondary = DarkPrimaryBlue,
+    onSecondary = NavyDeep,
+    secondaryContainer = DarkSecondaryContainer,
+    onSecondaryContainer = DarkOnSecondaryContainer,
     tertiary = SkyBlueSoft,
     onTertiary = NavyDeep,
+    tertiaryContainer = DarkSecondaryContainer,
+    onTertiaryContainer = DarkOnSecondaryContainer,
     background = DarkSurface,
     onBackground = DarkTextPrimary,
     surface = DarkSurfaceElevated,
@@ -63,13 +73,41 @@ private val DarkColorScheme = darkColorScheme(
     surfaceContainerLowest = DarkSurface,
     surfaceContainerLow = DarkSurfaceElevated,
     surfaceContainer = DarkSurfaceHigh,
+    surfaceContainerHigh = DarkPrimaryContainer,
+    surfaceContainerHighest = DarkOutline,
     outline = DarkOutline,
     outlineVariant = DarkSurfaceHigh,
-    error = androidx.compose.ui.graphics.Color(0xFFFF8A80),
+    error = DarkErrorColor,
     onError = DarkSurface,
-    errorContainer = androidx.compose.ui.graphics.Color(0xFF5A1616),
+    errorContainer = DarkErrorContainer,
     onErrorContainer = PureWhite
 )
+
+object SemanticColors {
+    @Composable
+    fun successContent(): Color =
+        if (isSystemInDarkTheme()) Color(0xFF6EE7B7) else SuccessGreen
+
+    @Composable
+    fun successContainer(): Color =
+        if (isSystemInDarkTheme()) Color(0xFF0E3B2B) else SuccessContainer
+
+    @Composable
+    fun onSuccessContainer(): Color =
+        if (isSystemInDarkTheme()) Color(0xFFD1FAE5) else Color(0xFF064E3B)
+
+    @Composable
+    fun warningContent(): Color =
+        if (isSystemInDarkTheme()) Color(0xFFFCD34D) else WarningAmber
+
+    @Composable
+    fun warningContainer(): Color =
+        if (isSystemInDarkTheme()) Color(0xFF422C06) else WarningContainer
+
+    @Composable
+    fun onWarningContainer(): Color =
+        if (isSystemInDarkTheme()) Color(0xFFFEF3C7) else Color(0xFF78350F)
+}
 
 val AppShapes = Shapes(
     small = RoundedCornerShape(10.dp),

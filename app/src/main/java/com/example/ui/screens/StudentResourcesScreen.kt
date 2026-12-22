@@ -50,8 +50,6 @@ import com.example.data.Curriculum
 import com.example.model.ResourceBook
 import com.example.ui.FikirdenUiState
 import com.example.ui.components.EmptyStateCard
-import com.example.ui.theme.NavyDeep
-import com.example.ui.theme.RoyalBlue
 
 @Composable
 fun StudentResourcesScreen(
@@ -81,7 +79,7 @@ fun StudentResourcesScreen(
                         text = "Kaynak Kitaplarım",
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
-                        color = NavyDeep
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "Çözülen test ve soru sayılarınızı kaydedin.",
@@ -92,7 +90,7 @@ fun StudentResourcesScreen(
                 Button(
                     onClick = { showAddDialog = true },
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                     modifier = Modifier.testTag("add_book_button")
                 ) {
                     Icon(Icons.Outlined.Add, contentDescription = null)
@@ -112,7 +110,7 @@ fun StudentResourcesScreen(
                         Button(
                             onClick = { showAddDialog = true },
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue)
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
                         ) { Text("İlk Kitabı Ekle") }
                     }
                 )
@@ -139,13 +137,13 @@ fun StudentResourcesScreen(
                                 Text(
                                     text = book.subject,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = RoyalBlue,
+                                    color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
                                     text = book.title,
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = NavyDeep,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -159,7 +157,7 @@ fun StudentResourcesScreen(
                                 text = "%${(book.progressFraction * 100).toInt()}",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = RoyalBlue
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
 
@@ -169,7 +167,7 @@ fun StudentResourcesScreen(
                                 .fillMaxWidth()
                                 .height(8.dp)
                                 .clip(RoundedCornerShape(6.dp)),
-                            color = RoyalBlue,
+                            color = MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.primaryContainer
                         )
 
@@ -210,7 +208,7 @@ fun StudentResourcesScreen(
                             Button(
                                 onClick = { editingBook = book },
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("İlerleme Gir")
@@ -227,9 +225,10 @@ fun StudentResourcesScreen(
     if (showAddDialog) {
         var title by remember { mutableStateOf("") }
         var publisher by remember { mutableStateOf("") }
-        var subject by remember { mutableStateOf(subjects.firstOrNull()?.name ?: "Matematik") }
+        var subject by remember(subjects) { mutableStateOf(subjects.firstOrNull()?.name ?: "Matematik") }
         var totalTests by remember { mutableStateOf("") }
         var totalQuestions by remember { mutableStateOf("") }
+        var titleError by remember { mutableStateOf<String?>(null) }
 
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
@@ -238,8 +237,13 @@ fun StudentResourcesScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = title,
-                        onValueChange = { title = it },
+                        onValueChange = {
+                            title = it
+                            if (titleError != null) titleError = null
+                        },
                         label = { Text("Kitap Adı") },
+                        isError = titleError != null,
+                        supportingText = titleError?.let { msg -> { Text(msg) } },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -282,14 +286,18 @@ fun StudentResourcesScreen(
             },
             confirmButton = {
                 Button(onClick = {
-                    onAddBook(
-                        title,
-                        publisher,
-                        subject,
-                        totalTests.toIntOrNull() ?: 20,
-                        totalQuestions.toIntOrNull() ?: 400
-                    )
-                    showAddDialog = false
+                    if (title.isBlank()) {
+                        titleError = "Lütfen kitap adını girin."
+                    } else {
+                        onAddBook(
+                            title,
+                            publisher,
+                            subject,
+                            totalTests.toIntOrNull() ?: 20,
+                            totalQuestions.toIntOrNull() ?: 400
+                        )
+                        showAddDialog = false
+                    }
                 }) { Text("Kaydet") }
             },
             dismissButton = {

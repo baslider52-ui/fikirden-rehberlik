@@ -59,11 +59,10 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.core.AppVersion
 import com.example.core.QrHelper
+import com.example.core.UpdateCheckResult
 import com.example.model.UserRole
 import com.example.ui.FikirdenUiState
 import com.example.ui.components.QrCodeImage
-import com.example.ui.theme.NavyDeep
-import com.example.ui.theme.RoyalBlue
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -73,7 +72,11 @@ fun ProfileScreen(
     onJoinCourse: (String) -> Unit,
     onLeaveCourse: () -> Unit,
     onRegenerateLinkCode: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    updateResult: UpdateCheckResult = UpdateCheckResult.Idle,
+    onCheckUpdate: ((String) -> Unit)? = null,
+    onDownloadUpdate: (() -> Unit)? = null,
+    onOpenRelease: (() -> Unit)? = null
 ) {
     val profile = state.profile ?: return
     val clipboard = LocalClipboardManager.current
@@ -87,7 +90,13 @@ fun ProfileScreen(
     }
 
     if (showAboutScreen) {
-        AboutScreen(onBack = { showAboutScreen = false })
+        AboutScreen(
+            onBack = { showAboutScreen = false },
+            updateResult = updateResult,
+            onCheckUpdate = onCheckUpdate,
+            onDownloadUpdate = onDownloadUpdate,
+            onOpenRelease = onOpenRelease
+        )
         return
     }
 
@@ -116,13 +125,13 @@ fun ProfileScreen(
                         modifier = Modifier
                             .size(54.dp)
                             .clip(CircleShape)
-                            .background(RoyalBlue),
+                            .background(MaterialTheme.colorScheme.primary),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = profile.displayName.take(1).uppercase().ifBlank { "?" },
                             style = MaterialTheme.typography.headlineSmall,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onPrimary,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -130,7 +139,7 @@ fun ProfileScreen(
                         Text(
                             text = profile.displayName,
                             style = MaterialTheme.typography.titleLarge,
-                            color = NavyDeep
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = profile.email,
@@ -145,7 +154,7 @@ fun ProfileScreen(
                             Text(
                                 text = profile.parsedRole.label,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = NavyDeep,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
@@ -182,14 +191,14 @@ fun ProfileScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Outlined.QrCode2, contentDescription = null, tint = RoyalBlue)
-                                Text("Velimi Bağla", style = MaterialTheme.typography.titleMedium, color = NavyDeep)
+                                Icon(Icons.Outlined.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Text("Velimi Bağla", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                             }
                             IconButton(
                                 onClick = onRegenerateLinkCode,
                                 modifier = Modifier.testTag("regenerate_link_code_button")
                             ) {
-                                Icon(Icons.Outlined.Refresh, contentDescription = "Yeni QR kod üret", tint = RoyalBlue)
+                                Icon(Icons.Outlined.Refresh, contentDescription = "Yeni QR kod üret", tint = MaterialTheme.colorScheme.primary)
                             }
                         }
                         Text(
@@ -213,7 +222,7 @@ fun ProfileScreen(
                                         text = linkCode,
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = NavyDeep
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
                                     IconButton(
                                         onClick = { clipboard.setText(AnnotatedString(linkCode)) }
@@ -222,7 +231,7 @@ fun ProfileScreen(
                                             Icons.Outlined.ContentCopy,
                                             contentDescription = "Kodu kopyala",
                                             modifier = Modifier.size(18.dp),
-                                            tint = RoyalBlue
+                                            tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                 }
@@ -255,7 +264,7 @@ fun ProfileScreen(
                             text = "Sınıf Seviyesi",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = NavyDeep
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = "Dersler seçtiğiniz sınıf seviyesine göre güncellenir.",
@@ -291,13 +300,13 @@ fun ProfileScreen(
                             text = "Kurs Bağlantısı (İsteğe Bağlı)",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = NavyDeep
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         if (profile.courseId.isNotBlank()) {
                             Text(
                                 text = "${profile.courseName} · ${profile.className}",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = RoyalBlue,
+                                color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold
                             )
                             OutlinedButton(
@@ -321,7 +330,10 @@ fun ProfileScreen(
                                     courseCodeInput = ""
                                 },
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)

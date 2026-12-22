@@ -38,6 +38,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.roundToInt
 
 data class FikirdenUiState(
     val needsOnboarding: Boolean = false,
@@ -101,6 +102,7 @@ class FikirdenViewModel(
     private var classesJob: Job? = null
     private var bulkExamsJob: Job? = null
     private var lastObservedRole: UserRole? = null
+    private var lastObservedCourseId: String? = null
 
     init {
         startAuthenticatedObservers()
@@ -149,6 +151,7 @@ class FikirdenViewModel(
         courseJob?.cancel()
         classesJob?.cancel()
         bulkExamsJob?.cancel()
+        lastObservedCourseId = null
 
         when (profile.parsedRole) {
             UserRole.STUDENT -> {
@@ -160,7 +163,7 @@ class FikirdenViewModel(
                 examsJob = viewModelScope.launch {
                     repository.observeStudentExams(currentUserId)
                         .catch { handleStreamFailure("Denemeler yüklenemedi", it) }
-                        .collect { exams -> _uiState.update { it.copy(exams = exams) } }
+                        .collect { exams -> _uiState.update { it.copy(exams = sortExamsChronologically(exams)) } }
                 }
                 questionsJob = viewModelScope.launch {
                     repository.observePrivateQuestions(currentUserId)
@@ -206,13 +209,25 @@ class FikirdenViewModel(
                         .collect { courses ->
                             val active = courses.firstOrNull()
                             _uiState.update { it.copy(managedCourse = active) }
-                            if (active != null) {
+                            if (active != null && active.id != lastObservedCourseId) {
+                                lastObservedCourseId = active.id
                                 observeCourseDetails(active.id)
                             }
                         }
                 }
             }
         }
+    }
+
+    private fun sortExamsChronologically(exams: List<ExamSummary>): List<ExamSummary> {
+        val formatter = SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR"))
+        return exams.sortedWith(
+            compareBy<ExamSummary>(
+                { runCatching { formatter.parse(it.examDate)?.time }.getOrNull() ?: Long.MAX_VALUE },
+                { it.createdAt?.seconds ?: 0L },
+                { it.id }
+            )
+        )
     }
 
     private fun observeCourseDetails(courseId: String) {
@@ -237,7 +252,10 @@ class FikirdenViewModel(
                 .catch { handleStreamFailure("Öğrenci denemeleri yüklenemedi", it) }
                 .collect { exams ->
                     _uiState.update { s ->
-                        s.copy(childExams = exams.groupBy { it.studentId })
+                        s.copy(
+                            childExams = exams.groupBy { it.studentId }
+                                .mapValues { (_, list) -> sortExamsChronologically(list) }
+                        )
                     }
                 }
         }
@@ -303,6 +321,9 @@ class FikirdenViewModel(
         viewModelScope.launch {
             repository.upsertUserProfile(profile.displayName, profile.email, profile.parsedRole, safeGrade)
                 .onSuccess { updated ->
+                    if (updated.parsedRole == UserRole.STUDENT) {
+                        repository.syncStudentSummaryGrade(safeGrade)
+                    }
                     _uiState.update {
                         it.copy(profile = updated, snackMessage = "$safeGrade. sınıf olarak güncellendi.")
                     }
@@ -389,7 +410,7 @@ class FikirdenViewModel(
         val totalC = subjectResults.sumOf { it.correct }
         val totalW = subjectResults.sumOf { it.wrong }
         val totalB = subjectResults.sumOf { it.blank }
-        val totalNet = (subjectResults.sumOf { it.net } * 100.0).toInt() / 100.0
+        val totalNet = (subjectResults.sumOf { it.net } * 100.0).roundToInt() / 100.0
         val profile = _uiState.value.profile
         val exam = ExamSummary(
             id = UUID.randomUUID().toString(),
@@ -411,9 +432,18 @@ class FikirdenViewModel(
             classId = profile?.classId.orEmpty(),
             parentIds = profile?.parentIds.orEmpty()
         )
+        val existingExams = _uiState.value.exams
         viewModelScope.launch {
             repository.addExamSummary(exam)
                 .onSuccess {
+                    val combined = sortExamsChronologically(existingExams + exam)
+                    val latest = combined.lastOrNull() ?: exam
+                    val avg = ((combined.map { it.totalNet }.average()) * 100.0).roundToInt() / 100.0
+                    repository.syncStudentSummaryStats(
+                        lastExamNet = latest.totalNet,
+                        lastExamName = "${latest.publisher} · ${latest.bookletName}",
+                        averageNet = avg
+                    )
                     _uiState.update { it.copy(snackMessage = "Deneme kaydedildi (${Curriculum.formatNet(totalNet)} net).") }
                 }
                 .onFailure { e ->
@@ -457,18 +487,27 @@ class FikirdenViewModel(
                     studyRecommendations = analysis.studyRecommendations,
                     demoAnalysis = false
                 )
-                repository.savePrivateQuestionAnalysis(
+                val saveRes = repository.savePrivateQuestionAnalysis(
                     subject = subject,
                     topic = topic.ifBlank { "Genel" },
                     wrongAnswer = wrongAnswer,
                     attachmentNames = attachments.map { it.displayName },
                     analysis = analysis
                 )
-                _uiState.update { s ->
-                    s.copy(
-                        aiAnalysisState = UiState.Success(saved),
-                        snackMessage = "Soru analizi tamamlandı."
-                    )
+                saveRes.onSuccess {
+                    _uiState.update { s ->
+                        s.copy(
+                            aiAnalysisState = UiState.Success(saved),
+                            snackMessage = "Soru analizi tamamlandı."
+                        )
+                    }
+                }.onFailure { err ->
+                    _uiState.update { s ->
+                        s.copy(
+                            aiAnalysisState = UiState.Success(saved),
+                            errorMessage = "Analiz hazırlandı ancak geçmişe kaydedilemedi: ${err.localizedMessage ?: "Bilinmeyen hata"}"
+                        )
+                    }
                 }
             }.onFailure { e ->
                 _uiState.update {

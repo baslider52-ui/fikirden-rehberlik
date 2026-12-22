@@ -57,9 +57,7 @@ import com.example.ui.FikirdenUiState
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MetricStatCard
 import com.example.ui.components.NetTrendChart
-import com.example.ui.theme.NavyDeep
-import com.example.ui.theme.RoyalBlue
-import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.SemanticColors
 
 @Composable
 fun StudentHomeScreen(
@@ -119,7 +117,7 @@ fun StudentHomeScreen(
                                 text = "Merhaba, ${profile?.displayName?.substringBefore(" ") ?: "Öğrenci"}",
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = NavyDeep,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -141,13 +139,13 @@ fun StudentHomeScreen(
                                 Icon(
                                     imageVector = Icons.Outlined.School,
                                     contentDescription = null,
-                                    tint = RoyalBlue,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = stage.examLabel,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = NavyDeep,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -167,7 +165,7 @@ fun StudentHomeScreen(
                             Surface(
                                 onClick = { selectedTab = idx },
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (active) RoyalBlue else Color.Transparent,
+                                color = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("student_home_tab_$idx")
@@ -179,7 +177,7 @@ fun StudentHomeScreen(
                                     Text(
                                         text = label,
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = if (active) Color.White else NavyDeep,
+                                        color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
@@ -207,7 +205,7 @@ fun StudentHomeScreen(
                             lastExam?.examType ?: "Henüz kayıt yok"
                         },
                         icon = Icons.Outlined.TrendingUp,
-                        accentColor = if (deltaNet >= 0 && sortedExams.size >= 2) SuccessGreen else RoyalBlue,
+                        accentColor = if (deltaNet >= 0 && sortedExams.size >= 2) SemanticColors.successContent() else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f)
                     )
                     MetricStatCard(
@@ -215,7 +213,7 @@ fun StudentHomeScreen(
                         value = if (sortedExams.isNotEmpty()) Curriculum.formatNet(avgNet) else "-",
                         subtitle = "${sortedExams.size} deneme ortalaması",
                         icon = Icons.Outlined.EmojiEvents,
-                        accentColor = NavyDeep,
+                        accentColor = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -242,12 +240,12 @@ fun StudentHomeScreen(
                                 text = "Gelişim Grafiği",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = NavyDeep
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = selectedSubjectFilter,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = RoyalBlue
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
 
@@ -296,7 +294,7 @@ fun StudentHomeScreen(
                         text = "Derslerim (${gradeLevel}. Sınıf)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = NavyDeep
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "${subjects.size} ders",
@@ -330,14 +328,14 @@ fun StudentHomeScreen(
                                     text = sub.shortName,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = NavyDeep,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = if (lastSubjectNet != null) "${Curriculum.formatNet(lastSubjectNet)} / ${sub.maxQuestions}" else "0 / ${sub.maxQuestions} soru",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = RoyalBlue
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
                                     text = "${bookMatch.size} kaynak",
@@ -373,12 +371,12 @@ fun StudentHomeScreen(
                                     Text(
                                         text = "Son Deneme",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = RoyalBlue
+                                        color = MaterialTheme.colorScheme.primary
                                     )
                                     Text(
                                         text = "${lastExam.publisher} · ${lastExam.bookletName}",
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = NavyDeep,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -396,13 +394,13 @@ fun StudentHomeScreen(
                                         text = "${Curriculum.formatNet(lastExam.totalNet)} Net",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = NavyDeep,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                     )
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                Text("Doğru: ${lastExam.totalCorrect}", style = MaterialTheme.typography.bodySmall, color = SuccessGreen)
+                                Text("Doğru: ${lastExam.totalCorrect}", style = MaterialTheme.typography.bodySmall, color = SemanticColors.successContent())
                                 Text("Yanlış: ${lastExam.totalWrong}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                 Text("Boş: ${lastExam.totalBlank}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -417,7 +415,7 @@ fun StudentHomeScreen(
                             Button(
                                 onClick = onOpenExams,
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue)
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
                             ) {
                                 Text("Deneme Ekle")
                             }
@@ -436,7 +434,7 @@ fun StudentHomeScreen(
                             Button(
                                 onClick = onOpenResources,
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue)
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
                             ) {
                                 Text("Kaynak Ekle")
                             }
@@ -461,13 +459,13 @@ fun StudentHomeScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Icon(Icons.Outlined.MenuBook, contentDescription = null, tint = RoyalBlue)
-                                    Text("Kaynak Kitap İlerlemesi", style = MaterialTheme.typography.titleMedium, color = NavyDeep)
+                                    Icon(Icons.Outlined.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Text("Kaynak Kitap İlerlemesi", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                                 }
                                 Text(
                                     text = "$totalSolved / $totalQuestions",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = RoyalBlue,
+                                    color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -478,7 +476,7 @@ fun StudentHomeScreen(
                                     .fillMaxWidth()
                                     .height(8.dp)
                                     .clip(RoundedCornerShape(6.dp)),
-                                color = RoyalBlue,
+                                color = MaterialTheme.colorScheme.primary,
                                 trackColor = MaterialTheme.colorScheme.primaryContainer
                             )
                             state.books.take(2).forEach { b ->
@@ -520,8 +518,8 @@ fun StudentHomeScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Outlined.Psychology, contentDescription = null, tint = RoyalBlue)
-                            Text("Rehberlik Önerileri", style = MaterialTheme.typography.titleMedium, color = NavyDeep)
+                            Icon(Icons.Outlined.Psychology, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("Rehberlik Önerileri", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                         }
                         val weakest = lastExam?.subjectResults?.minByOrNull { it.net }
                         Text(
@@ -541,7 +539,7 @@ fun StudentHomeScreen(
                         Button(
                             onClick = onOpenQuestions,
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                             modifier = Modifier.padding(top = 4.dp)
                         ) {
                             Icon(Icons.Outlined.Psychology, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -565,7 +563,7 @@ fun StudentHomeScreen(
                             modifier = Modifier.padding(20.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text("Bir Kursa Katılın (İsteğe Bağlı)", style = MaterialTheme.typography.titleLarge, color = NavyDeep)
+                            Text("Bir Kursa Katılın (İsteğe Bağlı)", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                             Text(
                                 text = "Kurs yöneticinizden aldığınız katılım kodunu girerek sınıf ve kurs içi sıralamalarınızı takip edin.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -587,7 +585,7 @@ fun StudentHomeScreen(
                                     courseCodeInput = ""
                                 },
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
@@ -612,11 +610,11 @@ fun StudentHomeScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Outlined.Verified, contentDescription = null, tint = SuccessGreen)
+                                Icon(Icons.Outlined.Verified, contentDescription = null, tint = SemanticColors.successContent())
                                 Text(
                                     text = profile?.courseName?.ifBlank { "Kayıtlı Kurs" } ?: "Kurs",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = NavyDeep
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                             Text(
@@ -634,7 +632,7 @@ fun StudentHomeScreen(
                                     value = if (me != null) "#${me.classRank}" else "-",
                                     subtitle = if (state.rankings.isEmpty()) "Veri bekleniyor" else "${state.rankings.size} öğrenci içinde",
                                     icon = Icons.Outlined.EmojiEvents,
-                                    accentColor = RoyalBlue,
+                                    accentColor = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.weight(1f)
                                 )
                                 MetricStatCard(
@@ -642,7 +640,7 @@ fun StudentHomeScreen(
                                     value = if (me != null) "#${me.courseRank}" else "-",
                                     subtitle = "Kurum geneli",
                                     icon = Icons.Outlined.School,
-                                    accentColor = NavyDeep,
+                                    accentColor = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -663,7 +661,7 @@ fun StudentHomeScreen(
                         Text(
                             text = "Sınıf Sıralama Tablosu",
                             style = MaterialTheme.typography.titleMedium,
-                            color = NavyDeep
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
 
@@ -676,7 +674,7 @@ fun StudentHomeScreen(
                                 containerColor = if (isMe) MaterialTheme.colorScheme.primaryContainer
                                 else MaterialTheme.colorScheme.surface
                             ),
-                            border = BorderStroke(1.dp, if (isMe) RoyalBlue else MaterialTheme.colorScheme.outlineVariant),
+                            border = BorderStroke(1.dp, if (isMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                         ) {
                             Row(
@@ -688,13 +686,13 @@ fun StudentHomeScreen(
                                     modifier = Modifier
                                         .size(34.dp)
                                         .clip(CircleShape)
-                                        .background(if (isMe) RoyalBlue else MaterialTheme.colorScheme.secondaryContainer),
+                                        .background(if (isMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = "${ranked.classRank}",
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = if (isMe) Color.White else NavyDeep,
+                                        color = if (isMe) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
@@ -702,7 +700,7 @@ fun StudentHomeScreen(
                                     Text(
                                         text = if (isMe) "${ranked.name} (Sen)" else ranked.name,
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = NavyDeep
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
                                         text = "${ranked.className} • Kurs #${ranked.courseRank}",
@@ -714,7 +712,7 @@ fun StudentHomeScreen(
                                     text = "${Curriculum.formatNet(ranked.averageNet)} net",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = RoyalBlue
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }

@@ -34,11 +34,7 @@ import com.example.data.Curriculum
 import com.example.ui.FikirdenUiState
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.PrivacyNoticeCard
-import com.example.ui.theme.ErrorCrimson
-import com.example.ui.theme.NavyDeep
-import com.example.ui.theme.RoyalBlue
-import com.example.ui.theme.SuccessGreen
-import com.example.ui.theme.WarningAmber
+import com.example.ui.theme.SemanticColors
 
 @Composable
 fun TeacherScreen(
@@ -59,7 +55,7 @@ fun TeacherScreen(
                     text = if (showAnalysisTab) "Ders ve Konu Analizi" else "Atanan Sınıflarım",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
-                    color = NavyDeep
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 PrivacyNoticeCard(
                     text = "Yalnızca atandığınız sınıf ve öğrencilerin ayrıntılı konu analizlerini görürsünüz. Özel soru dosyaları paylaşılmaz."
@@ -88,7 +84,7 @@ fun TeacherScreen(
                             containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer
                             else MaterialTheme.colorScheme.surface
                         ),
-                        border = BorderStroke(1.dp, if (selected) RoyalBlue else MaterialTheme.colorScheme.outlineVariant),
+                        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                     ) {
                         Column(
@@ -101,7 +97,7 @@ fun TeacherScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(stu.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = NavyDeep)
+                                    Text(stu.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                                     Text(
                                         "${stu.gradeLevel}. Sınıf • Sınıf #${stu.classRank} • Kurs #${stu.courseRank}",
                                         style = MaterialTheme.typography.bodySmall,
@@ -115,7 +111,7 @@ fun TeacherScreen(
                                     Text(
                                         text = "${Curriculum.formatNet(stu.lastExamNet)} net",
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = RoyalBlue,
+                                        color = MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
@@ -153,7 +149,7 @@ fun TeacherScreen(
                             Text(
                                 text = "${selectedStudent.displayName} — Detaylı Analiz",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = NavyDeep,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
@@ -174,12 +170,12 @@ fun TeacherScreen(
                         )
                     }
                 } else {
-                    item { Text("Konu Hakimiyeti ve Hata Dağılımı", style = MaterialTheme.typography.titleMedium, color = NavyDeep) }
+                    item { Text("Konu Hakimiyeti ve Hata Dağılımı", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface) }
                     items(state.topicInsights) { insight ->
                         val barColor = when {
-                            insight.masteryPercent >= 80 -> SuccessGreen
-                            insight.masteryPercent >= 65 -> WarningAmber
-                            else -> ErrorCrimson
+                            insight.masteryPercent >= 80 -> SemanticColors.successContent()
+                            insight.masteryPercent >= 65 -> SemanticColors.warningContent()
+                            else -> MaterialTheme.colorScheme.error
                         }
                         Card(
                             modifier = Modifier.fillMaxWidth(),
@@ -197,8 +193,8 @@ fun TeacherScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(insight.subject, style = MaterialTheme.typography.labelMedium, color = RoyalBlue)
-                                        Text(insight.topic, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NavyDeep)
+                                        Text(insight.subject, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                        Text(insight.topic, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                                     }
                                     Text(
                                         text = "%${insight.masteryPercent}",

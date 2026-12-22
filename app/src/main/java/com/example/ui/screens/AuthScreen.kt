@@ -56,9 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.AuthHelper
-import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.PureWhite
-import com.example.ui.theme.RoyalBlue
 
 @Composable
 fun AuthScreen(
@@ -74,7 +72,7 @@ fun AuthScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(PureWhite),
+            .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -92,15 +90,22 @@ fun AuthScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                // Official Logo on clean white background
-                Image(
-                    painter = painterResource(id = R.drawable.logo_fikirden_rehberlik),
-                    contentDescription = stringResource(R.string.app_name),
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .size(116.dp)
-                        .testTag("auth_official_logo")
-                )
+                // Official Logo on clean white badge so it stays crisp in both light and dark modes
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = PureWhite,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.logo_fikirden_rehberlik),
+                        contentDescription = stringResource(R.string.app_name),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size(116.dp)
+                            .padding(10.dp)
+                            .testTag("auth_official_logo")
+                    )
+                }
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -110,7 +115,7 @@ fun AuthScreen(
                         text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.headlineLarge,
                         fontWeight = FontWeight.Bold,
-                        color = NavyDeep,
+                        color = MaterialTheme.colorScheme.onBackground,
                         textAlign = TextAlign.Center
                     )
                     Text(
@@ -138,7 +143,7 @@ fun AuthScreen(
                                 text = "Giriş Yap veya Kayıt Ol",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = NavyDeep
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = "Google hesabınızla güvenli giriş yapın. Öğrenci ve veli kaydınızı ilk adımda tamamlayabilirsiniz.",
@@ -171,8 +176,8 @@ fun AuthScreen(
                             enabled = !isSigningIn,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = RoyalBlue,
-                                contentColor = Color.White
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -182,7 +187,7 @@ fun AuthScreen(
                             if (isSigningIn) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(20.dp),
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                     strokeWidth = 2.dp
                                 )
                                 Spacer(Modifier.width(10.dp))
@@ -269,7 +274,7 @@ private fun AuthRoleInfoRow(
         Icon(
             imageVector = icon,
             contentDescription = title,
-            tint = RoyalBlue,
+            tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier
                 .padding(top = 2.dp)
                 .size(22.dp)
@@ -279,7 +284,7 @@ private fun AuthRoleInfoRow(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = NavyDeep
+                color = MaterialTheme.colorScheme.onSecondaryContainer
             )
             Text(
                 text = description,

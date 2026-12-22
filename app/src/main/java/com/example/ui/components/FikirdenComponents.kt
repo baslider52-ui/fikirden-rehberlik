@@ -46,11 +46,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import com.example.core.GitHubReleaseInfo
 import com.example.core.QrHelper
 import com.example.data.Curriculum
 import com.example.ui.theme.NavyDeep
-import com.example.ui.theme.RoyalBlue
-import com.example.ui.theme.SkyBlueSoft
+import com.example.ui.theme.PureWhite
 
 @Composable
 fun PrivacyNoticeCard(
@@ -90,7 +95,7 @@ fun MetricStatCard(
     subtitle: String,
     icon: ImageVector,
     modifier: Modifier = Modifier,
-    accentColor: Color = RoyalBlue
+    accentColor: Color = MaterialTheme.colorScheme.primary
 ) {
     Card(
         modifier = modifier,
@@ -105,7 +110,7 @@ fun MetricStatCard(
                     modifier = Modifier
                         .size(30.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(accentColor.copy(alpha = 0.08f)),
+                        .background(accentColor.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -145,8 +150,8 @@ fun NetTrendChart(
     labels: List<String>,
     values: List<Double>,
     modifier: Modifier = Modifier,
-    lineColor: Color = RoyalBlue,
-    fillColor: Color = SkyBlueSoft
+    lineColor: Color = MaterialTheme.colorScheme.primary,
+    fillColor: Color = MaterialTheme.colorScheme.primaryContainer
 ) {
     if (values.isEmpty()) {
         EmptyStateCard(
@@ -162,6 +167,7 @@ fun NetTrendChart(
         val minVal = (values.minOrNull() ?: 0.0) - 6.0
         val maxVal = (values.maxOrNull() ?: 10.0) + 6.0
         val safeRange = (maxVal - minVal).coerceAtLeast(1.0)
+        val dotRingColor = MaterialTheme.colorScheme.surface
 
         Box(
             modifier = Modifier
@@ -221,7 +227,7 @@ fun NetTrendChart(
                 }
 
                 pts.forEach { pt ->
-                    drawCircle(color = Color.White, radius = 12f, center = pt)
+                    drawCircle(color = dotRingColor, radius = 12f, center = pt)
                     drawCircle(color = lineColor, radius = 8f, center = pt)
                 }
             }
@@ -258,10 +264,11 @@ fun NetTrendChart(
 fun SubjectBarChart(
     items: List<Pair<String, Double>>,
     modifier: Modifier = Modifier,
-    barColor: Color = RoyalBlue
+    barColor: Color = MaterialTheme.colorScheme.primary
 ) {
     if (items.isEmpty()) return
     val maxNet = (items.maxOfOrNull { it.second } ?: 1.0).coerceAtLeast(1.0)
+    val trackColor = MaterialTheme.colorScheme.primaryContainer
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items.forEach { (subject, net) ->
             val fraction = (net / maxNet).toFloat().coerceIn(0.03f, 1f)
@@ -293,7 +300,7 @@ fun SubjectBarChart(
                         .height(8.dp)
                 ) {
                     drawRoundRect(
-                        color = SkyBlueSoft,
+                        color = trackColor,
                         size = Size(size.width, size.height),
                         cornerRadius = CornerRadius(10f, 10f)
                     )
@@ -319,7 +326,7 @@ fun QrCodeImage(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
-            .background(Color.White)
+            .background(PureWhite)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
             .padding(14.dp),
         contentAlignment = Alignment.Center
@@ -390,4 +397,130 @@ fun EmptyStateCard(
             }
         }
     }
+}
+
+@Composable
+fun UpdateAvailableBanner(
+    release: GitHubReleaseInfo,
+    currentVersion: String,
+    onOpenDetails: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.SystemUpdate,
+                contentDescription = "Güncelleme mevcut",
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(22.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Yeni sürüm: ${release.tagName}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Text(
+                    text = "Mevcut: $currentVersion",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                )
+            }
+            TextButton(onClick = onDismiss) {
+                Text("Sonra", color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Button(
+                onClick = onOpenDetails,
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("Güncelle")
+            }
+        }
+    }
+}
+
+@Composable
+fun UpdateAvailableDialog(
+    release: GitHubReleaseInfo,
+    currentVersion: String,
+    onDownload: () -> Unit,
+    onOpenBrowser: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.SystemUpdate,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = "Yeni Sürüm Mevcut (${release.tagName})",
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Mevcut sürüm: $currentVersion → Yeni sürüm: ${release.tagName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (release.releaseNotes.isNotBlank()) {
+                    Text(
+                        text = release.releaseNotes.take(600),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Text(
+                        text = "Yeni iyileştirmeler ve hata düzeltmeleri içeren sürümü indirebilirsiniz.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = "İndirme tamamlandığında üst bildirim çubuğundan APK dosyasına dokunarak kurabilirsiniz.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton(
+                    onClick = onOpenBrowser,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("GitHub’da Aç")
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDownload) {
+                Text("APK İndir")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Kapat")
+            }
+        }
+    )
 }

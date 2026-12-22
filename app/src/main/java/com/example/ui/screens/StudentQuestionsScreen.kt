@@ -67,10 +67,7 @@ import com.example.model.UiState
 import com.example.ui.FikirdenUiState
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.PrivacyNoticeCard
-import com.example.ui.theme.NavyDeep
-import com.example.ui.theme.RoyalBlue
-import com.example.ui.theme.SuccessContainer
-import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.SemanticColors
 
 @Composable
 fun StudentQuestionsScreen(
@@ -83,7 +80,7 @@ fun StudentQuestionsScreen(
     val context = LocalContext.current
     val subjects = remember(state.activeGradeLevel) { Curriculum.subjectsForGrade(state.activeGradeLevel) }
     var activeSubTab by remember { mutableIntStateOf(0) } // 0 = Analiz, 1 = Alıştırma
-    var selectedSubject by remember { mutableStateOf(subjects.firstOrNull()?.name ?: "Matematik") }
+    var selectedSubject by remember(subjects) { mutableStateOf(subjects.firstOrNull()?.name ?: "Matematik") }
     var topicInput by remember { mutableStateOf("") }
     var wrongAnswerInput by remember { mutableStateOf("") }
     val attachments = remember { mutableStateListOf<QuestionAttachment>() }
@@ -91,9 +88,11 @@ fun StudentQuestionsScreen(
     val multiPhotoLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5)
     ) { uris ->
-        uris.forEachIndexed { idx, uri ->
-            val name = "soru_foto_${attachments.size + idx + 1}.jpg"
-            attachments.add(QuestionAttachment(uri, name, isPdf = false))
+        uris.forEach { uri ->
+            if (attachments.size < 5 && attachments.none { it.uri == uri }) {
+                val name = "soru_foto_${attachments.size + 1}.jpg"
+                attachments.add(QuestionAttachment(uri, name, isPdf = false))
+            }
         }
     }
 
@@ -101,11 +100,13 @@ fun StudentQuestionsScreen(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         uris.forEach { uri ->
-            val name = context.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (c.moveToFirst() && idx >= 0) c.getString(idx) else null
-            } ?: "soru_dosya.pdf"
-            attachments.add(QuestionAttachment(uri, name, isPdf = true))
+            if (attachments.size < 5 && attachments.none { it.uri == uri }) {
+                val name = context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (c.moveToFirst() && idx >= 0) c.getString(idx) else null
+                } ?: "soru_dosya.pdf"
+                attachments.add(QuestionAttachment(uri, name, isPdf = true))
+            }
         }
     }
 
@@ -122,7 +123,7 @@ fun StudentQuestionsScreen(
                     text = "Soru Analizi",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
-                    color = NavyDeep
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 PrivacyNoticeCard(
                     text = "Yüklediğiniz soru fotoğrafları ve analizleriniz gizlidir; veli, öğretmen veya kurs yöneticisi göremez."
@@ -144,7 +145,7 @@ fun StudentQuestionsScreen(
                     Surface(
                         onClick = { activeSubTab = idx },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (active) RoyalBlue else Color.Transparent,
+                        color = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("ai_subtab_$idx")
@@ -153,7 +154,7 @@ fun StudentQuestionsScreen(
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (active) Color.White else NavyDeep,
+                                color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -175,7 +176,7 @@ fun StudentQuestionsScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("Fotoğraf veya PDF Seç", style = MaterialTheme.typography.titleMedium, color = NavyDeep)
+                        Text("Fotoğraf veya PDF Seç", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -225,7 +226,7 @@ fun StudentQuestionsScreen(
                                                 Icon(
                                                     Icons.Outlined.PictureAsPdf,
                                                     contentDescription = "PDF dosyası",
-                                                    tint = RoyalBlue,
+                                                    tint = MaterialTheme.colorScheme.primary,
                                                     modifier = Modifier.size(26.dp)
                                                 )
                                             } else {
@@ -302,14 +303,14 @@ fun StudentQuestionsScreen(
                             },
                             enabled = !isAnalyzing,
                             shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)
                                 .testTag("analyze_question_button")
                         ) {
                             if (isAnalyzing) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
                                 Spacer(Modifier.width(8.dp))
                                 Text("Analiz ediliyor...")
                             } else {
@@ -347,7 +348,7 @@ fun StudentQuestionsScreen(
                 }
             } else {
                 item {
-                    Text("Son Soru Analizlerim", style = MaterialTheme.typography.titleMedium, color = NavyDeep)
+                    Text("Son Soru Analizlerim", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                 }
                 items(state.privateQuestions, key = { it.id }) { q ->
                     QuestionAnalysisCard(q)
@@ -367,8 +368,8 @@ fun StudentQuestionsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Outlined.Quiz, contentDescription = null, tint = RoyalBlue)
-                            Text("Kişisel Alıştırma Testi Üret", style = MaterialTheme.typography.titleMedium, color = NavyDeep)
+                            Icon(Icons.Outlined.Quiz, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("Kişisel Alıştırma Testi Üret", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                         }
                         Text(
                             text = "Yüklediğiniz sorulara ve eksik konularınıza göre 4 soruluk mini alıştırma testi hazırlanır.",
@@ -389,14 +390,14 @@ fun StudentQuestionsScreen(
                             onClick = { onGenerateQuiz(selectedSubject) },
                             enabled = !generating,
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
                                 .testTag("generate_quiz_button")
                         ) {
                             if (generating) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
                                 Spacer(Modifier.width(8.dp))
                                 Text("Test hazırlanıyor...")
                             } else {
@@ -438,14 +439,14 @@ fun StudentQuestionsScreen(
                             Text(
                                 text = quiz.title,
                                 style = MaterialTheme.typography.titleSmall,
-                                color = NavyDeep,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Bold
                             )
                             if (quiz.submitted) {
                                 Text(
                                     text = "${quiz.score} / ${quiz.questions.size} Doğru",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = SuccessGreen,
+                                    color = SemanticColors.successContent(),
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -470,18 +471,19 @@ fun StudentQuestionsScreen(
                             Text(
                                 text = "${qIdx + 1}. ${q.subject} · ${q.topic}",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = RoyalBlue
+                                color = MaterialTheme.colorScheme.primary
                             )
-                            Text(text = q.questionText, style = MaterialTheme.typography.bodyLarge, color = NavyDeep)
+                            Text(text = q.questionText, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
                             q.options.forEachIndexed { oIdx, opt ->
                                 val isSelected = chosen == oIdx
                                 val isCorrect = quiz.submitted && oIdx == q.correctIndex
                                 val isWrongSelected = quiz.submitted && isSelected && oIdx != q.correctIndex
                                 Surface(
                                     onClick = { onSelectQuizAnswer(qIdx, oIdx) },
+                                    enabled = !quiz.submitted,
                                     shape = RoundedCornerShape(12.dp),
                                     color = when {
-                                        isCorrect -> SuccessContainer
+                                        isCorrect -> SemanticColors.successContainer()
                                         isWrongSelected -> MaterialTheme.colorScheme.errorContainer
                                         isSelected -> MaterialTheme.colorScheme.primaryContainer
                                         else -> MaterialTheme.colorScheme.surface
@@ -489,9 +491,9 @@ fun StudentQuestionsScreen(
                                     border = BorderStroke(
                                         1.dp,
                                         when {
-                                            isCorrect -> SuccessGreen
+                                            isCorrect -> SemanticColors.successContent()
                                             isWrongSelected -> MaterialTheme.colorScheme.error
-                                            isSelected -> RoyalBlue
+                                            isSelected -> MaterialTheme.colorScheme.primary
                                             else -> MaterialTheme.colorScheme.outlineVariant
                                         }
                                     ),
@@ -503,11 +505,18 @@ fun StudentQuestionsScreen(
                                     ) {
                                         RadioButton(
                                             selected = isSelected,
+                                            enabled = !quiz.submitted,
                                             onClick = { onSelectQuizAnswer(qIdx, oIdx) }
                                         )
                                         Text(
                                             text = opt,
                                             style = MaterialTheme.typography.bodyMedium,
+                                            color = when {
+                                                isCorrect -> SemanticColors.onSuccessContainer()
+                                                isWrongSelected -> MaterialTheme.colorScheme.onErrorContainer
+                                                isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                                                else -> MaterialTheme.colorScheme.onSurface
+                                            },
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -522,6 +531,7 @@ fun StudentQuestionsScreen(
                                     Text(
                                         text = "Açıklama: ${q.explanation}",
                                         style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                                         modifier = Modifier.padding(10.dp)
                                     )
                                 }
@@ -535,7 +545,11 @@ fun StudentQuestionsScreen(
                         Button(
                             onClick = onSubmitQuiz,
                             shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SemanticColors.successContainer(),
+                                contentColor = SemanticColors.onSuccessContainer()
+                            ),
+                            border = BorderStroke(1.dp, SemanticColors.successContent().copy(alpha = 0.4f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)
@@ -543,7 +557,7 @@ fun StudentQuestionsScreen(
                         ) {
                             Icon(Icons.Outlined.CheckCircle, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("Testi Değerlendir")
+                            Text("Testi Değerlendir", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -573,7 +587,7 @@ private fun QuestionAnalysisCard(q: PrivateQuestion) {
                     text = "${q.subject} · ${q.topic}",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = NavyDeep,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
                 Surface(
@@ -583,18 +597,18 @@ private fun QuestionAnalysisCard(q: PrivateQuestion) {
                     Text(
                         text = "Analiz",
                         style = MaterialTheme.typography.labelSmall,
-                        color = NavyDeep,
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(shape = RoundedCornerShape(8.dp), color = SuccessContainer) {
+                Surface(shape = RoundedCornerShape(8.dp), color = SemanticColors.successContainer()) {
                     Text(
                         text = "Doğru: ${q.correctAnswer}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = SuccessGreen,
+                        color = SemanticColors.onSuccessContainer(),
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
@@ -602,7 +616,7 @@ private fun QuestionAnalysisCard(q: PrivateQuestion) {
                     Text(
                         text = q.errorType,
                         style = MaterialTheme.typography.labelMedium,
-                        color = NavyDeep,
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
@@ -622,7 +636,7 @@ private fun QuestionAnalysisCard(q: PrivateQuestion) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (q.studyRecommendations.isNotEmpty()) {
-                Text("Çalışma Önerileri", style = MaterialTheme.typography.labelMedium, color = RoyalBlue, fontWeight = FontWeight.Bold)
+                Text("Çalışma Önerileri", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 q.studyRecommendations.forEach { rec ->
                     Text("• $rec", style = MaterialTheme.typography.bodySmall)
                 }

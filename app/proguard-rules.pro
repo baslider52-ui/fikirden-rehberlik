@@ -18,4 +18,9 @@
 
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
-#-renamesourcefileattribute SourceFile
+-renamesourcefileattribute SourceFile
+
+# Keep Firebase/Firestore data models intact if R8 minification is enabled.
+-keep class com.example.model.** { *; }
+-keepclassmembers class com.example.model.** { *; }
+

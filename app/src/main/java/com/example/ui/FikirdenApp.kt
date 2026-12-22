@@ -3,6 +3,7 @@ package com.example.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +29,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -55,9 +57,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
+import com.example.core.AppUpdateManager
+import com.example.core.UpdateCheckResult
 import com.example.data.AuthHelper
 import com.example.data.FikirdenRepository
 import com.example.model.UserRole
+import com.example.ui.components.UpdateAvailableBanner
+import com.example.ui.components.UpdateAvailableDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CourseManagerScreen
 import com.example.ui.screens.OnboardingScreen
@@ -68,12 +74,11 @@ import com.example.ui.screens.StudentHomeScreen
 import com.example.ui.screens.StudentQuestionsScreen
 import com.example.ui.screens.StudentResourcesScreen
 import com.example.ui.screens.TeacherScreen
-import com.example.ui.theme.NavyDeep
-import com.example.ui.theme.RoyalBlue
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 private data class NavTabItem(
     val label: String,
@@ -154,7 +159,27 @@ private fun AuthenticatedShell(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    var updateResult by remember { mutableStateOf<UpdateCheckResult>(UpdateCheckResult.Idle) }
+    var bannerDismissedForTag by remember { mutableStateOf<String?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+
+    fun triggerUpdateCheck(repoOverride: String? = null) {
+        scope.launch {
+            updateResult = UpdateCheckResult.Checking
+            val result = AppUpdateManager.checkForUpdate(context, repoOverride)
+            updateResult = result
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val configuredRepo = AppUpdateManager.getConfiguredRepo(context)
+        if (configuredRepo.isNotBlank()) {
+            triggerUpdateCheck(configuredRepo)
+        }
+    }
 
     LaunchedEffect(state.snackMessage, state.errorMessage) {
         val msg = state.snackMessage ?: state.errorMessage
@@ -166,7 +191,7 @@ private fun AuthenticatedShell(
 
     if (state.isLoading && state.profile == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = RoyalBlue)
+            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
         }
         return
     }
@@ -218,6 +243,28 @@ private fun AuthenticatedShell(
         }
     }
 
+    val availableUpdate = updateResult as? UpdateCheckResult.UpdateAvailable
+    val handleDownloadUpdate: () -> Unit = {
+        availableUpdate?.let { info ->
+            val res = AppUpdateManager.startDownload(context, info.release)
+            scope.launch {
+                val msg = res.getOrElse { "İndirme başlatılamadı: ${it.localizedMessage ?: "Hata"}" }
+                snackbarHostState.showSnackbar(msg)
+            }
+            showUpdateDialog = false
+        }
+    }
+    val handleOpenRelease: () -> Unit = {
+        availableUpdate?.let { info ->
+            val res = AppUpdateManager.openInBrowser(context, info.release.htmlUrl)
+            res.onFailure { err ->
+                scope.launch {
+                    snackbarHostState.showSnackbar(err.localizedMessage ?: "Tarayıcı açılamadı.")
+                }
+            }
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
 
@@ -226,7 +273,7 @@ private fun AuthenticatedShell(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (!useRail) {
-                    androidx.compose.foundation.layout.Column {
+                    Column {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         NavigationBar(
                             containerColor = MaterialTheme.colorScheme.surface,
@@ -244,8 +291,8 @@ private fun AuthenticatedShell(
                                     },
                                     label = { Text(item.label, maxLines = 1) },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = RoyalBlue,
-                                        selectedTextColor = RoyalBlue,
+                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
                                         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                         unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                         indicatorColor = MaterialTheme.colorScheme.primaryContainer
@@ -275,124 +322,172 @@ private fun AuthenticatedShell(
                                         contentDescription = item.label
                                     )
                                 },
-                                label = { Text(item.label) }
+                                label = { Text(item.label) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                )
                             )
                         }
                     }
                 }
 
-                Box(
+                Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize()
                 ) {
-                    when (role) {
-                        UserRole.STUDENT -> when (selectedTab) {
-                            0 -> StudentHomeScreen(
-                                state = state,
-                                onJoinCourse = viewModel::joinCourse,
-                                onOpenQuestions = { selectedTab = 2 },
-                                onOpenExams = { selectedTab = 1 },
-                                onOpenResources = { selectedTab = 3 }
-                            )
-                            1 -> StudentExamsScreen(
-                                state = state,
-                                onAddExam = viewModel::addExam
-                            )
-                            2 -> StudentQuestionsScreen(
-                                state = state,
-                                onAnalyzeQuestion = { subject, topic, wrong, atts ->
-                                    viewModel.analyzeQuestion(context, subject, topic, wrong, atts)
-                                },
-                                onGenerateQuiz = viewModel::generatePracticeQuiz,
-                                onSelectQuizAnswer = viewModel::selectQuizAnswer,
-                                onSubmitQuiz = viewModel::submitQuiz
-                            )
-                            3 -> StudentResourcesScreen(
-                                state = state,
-                                onAddBook = viewModel::addResourceBook,
-                                onUpdateProgress = viewModel::updateBookProgress
-                            )
-                            else -> ProfileScreen(
-                                state = state,
-                                onUpdateGrade = viewModel::updateGradeLevel,
-                                onJoinCourse = viewModel::joinCourse,
-                                onLeaveCourse = viewModel::leaveCourse,
-                                onRegenerateLinkCode = viewModel::regenerateLinkCode,
-                                onSignOut = onSignOut
-                            )
-                        }
+                    if (availableUpdate != null && bannerDismissedForTag != availableUpdate.release.tagName) {
+                        UpdateAvailableBanner(
+                            release = availableUpdate.release,
+                            currentVersion = availableUpdate.currentVersion,
+                            onOpenDetails = { showUpdateDialog = true },
+                            onDismiss = { bannerDismissedForTag = availableUpdate.release.tagName }
+                        )
+                    }
 
-                        UserRole.PARENT -> when (selectedTab) {
-                            0 -> ParentScreen(
-                                state = state,
-                                showExamsOnly = false,
-                                onSelectChild = viewModel::selectChild,
-                                onLinkStudentCode = viewModel::linkStudentByQrOrCode
-                            )
-                            1 -> ParentScreen(
-                                state = state,
-                                showExamsOnly = true,
-                                onSelectChild = viewModel::selectChild,
-                                onLinkStudentCode = viewModel::linkStudentByQrOrCode
-                            )
-                            else -> ProfileScreen(
-                                state = state,
-                                onUpdateGrade = viewModel::updateGradeLevel,
-                                onJoinCourse = viewModel::joinCourse,
-                                onLeaveCourse = viewModel::leaveCourse,
-                                onRegenerateLinkCode = viewModel::regenerateLinkCode,
-                                onSignOut = onSignOut
-                            )
-                        }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                    ) {
+                        when (role) {
+                            UserRole.STUDENT -> when (selectedTab) {
+                                0 -> StudentHomeScreen(
+                                    state = state,
+                                    onJoinCourse = viewModel::joinCourse,
+                                    onOpenQuestions = { selectedTab = 2 },
+                                    onOpenExams = { selectedTab = 1 },
+                                    onOpenResources = { selectedTab = 3 }
+                                )
+                                1 -> StudentExamsScreen(
+                                    state = state,
+                                    onAddExam = viewModel::addExam
+                                )
+                                2 -> StudentQuestionsScreen(
+                                    state = state,
+                                    onAnalyzeQuestion = { subject, topic, wrong, atts ->
+                                        viewModel.analyzeQuestion(context, subject, topic, wrong, atts)
+                                    },
+                                    onGenerateQuiz = viewModel::generatePracticeQuiz,
+                                    onSelectQuizAnswer = viewModel::selectQuizAnswer,
+                                    onSubmitQuiz = viewModel::submitQuiz
+                                )
+                                3 -> StudentResourcesScreen(
+                                    state = state,
+                                    onAddBook = viewModel::addResourceBook,
+                                    onUpdateProgress = viewModel::updateBookProgress
+                                )
+                                else -> ProfileScreen(
+                                    state = state,
+                                    onUpdateGrade = viewModel::updateGradeLevel,
+                                    onJoinCourse = viewModel::joinCourse,
+                                    onLeaveCourse = viewModel::leaveCourse,
+                                    onRegenerateLinkCode = viewModel::regenerateLinkCode,
+                                    onSignOut = onSignOut,
+                                    updateResult = updateResult,
+                                    onCheckUpdate = { repo -> triggerUpdateCheck(repo) },
+                                    onDownloadUpdate = handleDownloadUpdate,
+                                    onOpenRelease = handleOpenRelease
+                                )
+                            }
 
-                        UserRole.TEACHER -> when (selectedTab) {
-                            0 -> TeacherScreen(
-                                state = state,
-                                showAnalysisTab = false,
-                                onSelectStudent = { id ->
-                                    viewModel.selectTeacherStudent(id)
-                                    selectedTab = 1
-                                }
-                            )
-                            1 -> TeacherScreen(
-                                state = state,
-                                showAnalysisTab = true,
-                                onSelectStudent = viewModel::selectTeacherStudent
-                            )
-                            else -> ProfileScreen(
-                                state = state,
-                                onUpdateGrade = viewModel::updateGradeLevel,
-                                onJoinCourse = viewModel::joinCourse,
-                                onLeaveCourse = viewModel::leaveCourse,
-                                onRegenerateLinkCode = viewModel::regenerateLinkCode,
-                                onSignOut = onSignOut
-                            )
-                        }
+                            UserRole.PARENT -> when (selectedTab) {
+                                0 -> ParentScreen(
+                                    state = state,
+                                    showExamsOnly = false,
+                                    onSelectChild = viewModel::selectChild,
+                                    onLinkStudentCode = viewModel::linkStudentByQrOrCode
+                                )
+                                1 -> ParentScreen(
+                                    state = state,
+                                    showExamsOnly = true,
+                                    onSelectChild = viewModel::selectChild,
+                                    onLinkStudentCode = viewModel::linkStudentByQrOrCode
+                                )
+                                else -> ProfileScreen(
+                                    state = state,
+                                    onUpdateGrade = viewModel::updateGradeLevel,
+                                    onJoinCourse = viewModel::joinCourse,
+                                    onLeaveCourse = viewModel::leaveCourse,
+                                    onRegenerateLinkCode = viewModel::regenerateLinkCode,
+                                    onSignOut = onSignOut,
+                                    updateResult = updateResult,
+                                    onCheckUpdate = { repo -> triggerUpdateCheck(repo) },
+                                    onDownloadUpdate = handleDownloadUpdate,
+                                    onOpenRelease = handleOpenRelease
+                                )
+                            }
 
-                        UserRole.COURSE_MANAGER -> when (selectedTab) {
-                            0, 1, 2 -> CourseManagerScreen(
-                                state = state,
-                                tabIndex = selectedTab,
-                                onCreateCourse = viewModel::createCourse,
-                                onCreateClass = viewModel::createClass,
-                                onRegenerateJoinCode = viewModel::regenerateClassJoinCode,
-                                onToggleTeacher = viewModel::toggleTeacherInClass,
-                                onRemoveStudent = viewModel::removeStudentFromClass,
-                                onUploadBulkExam = viewModel::uploadBulkExam
-                            )
-                            else -> ProfileScreen(
-                                state = state,
-                                onUpdateGrade = viewModel::updateGradeLevel,
-                                onJoinCourse = viewModel::joinCourse,
-                                onLeaveCourse = viewModel::leaveCourse,
-                                onRegenerateLinkCode = viewModel::regenerateLinkCode,
-                                onSignOut = onSignOut
-                            )
+                            UserRole.TEACHER -> when (selectedTab) {
+                                0 -> TeacherScreen(
+                                    state = state,
+                                    showAnalysisTab = false,
+                                    onSelectStudent = { id ->
+                                        viewModel.selectTeacherStudent(id)
+                                        selectedTab = 1
+                                    }
+                                )
+                                1 -> TeacherScreen(
+                                    state = state,
+                                    showAnalysisTab = true,
+                                    onSelectStudent = viewModel::selectTeacherStudent
+                                )
+                                else -> ProfileScreen(
+                                    state = state,
+                                    onUpdateGrade = viewModel::updateGradeLevel,
+                                    onJoinCourse = viewModel::joinCourse,
+                                    onLeaveCourse = viewModel::leaveCourse,
+                                    onRegenerateLinkCode = viewModel::regenerateLinkCode,
+                                    onSignOut = onSignOut,
+                                    updateResult = updateResult,
+                                    onCheckUpdate = { repo -> triggerUpdateCheck(repo) },
+                                    onDownloadUpdate = handleDownloadUpdate,
+                                    onOpenRelease = handleOpenRelease
+                                )
+                            }
+
+                            UserRole.COURSE_MANAGER -> when (selectedTab) {
+                                0, 1, 2 -> CourseManagerScreen(
+                                    state = state,
+                                    tabIndex = selectedTab,
+                                    onCreateCourse = viewModel::createCourse,
+                                    onCreateClass = viewModel::createClass,
+                                    onRegenerateJoinCode = viewModel::regenerateClassJoinCode,
+                                    onToggleTeacher = viewModel::toggleTeacherInClass,
+                                    onRemoveStudent = viewModel::removeStudentFromClass,
+                                    onUploadBulkExam = viewModel::uploadBulkExam
+                                )
+                                else -> ProfileScreen(
+                                    state = state,
+                                    onUpdateGrade = viewModel::updateGradeLevel,
+                                    onJoinCourse = viewModel::joinCourse,
+                                    onLeaveCourse = viewModel::leaveCourse,
+                                    onRegenerateLinkCode = viewModel::regenerateLinkCode,
+                                    onSignOut = onSignOut,
+                                    updateResult = updateResult,
+                                    onCheckUpdate = { repo -> triggerUpdateCheck(repo) },
+                                    onDownloadUpdate = handleDownloadUpdate,
+                                    onOpenRelease = handleOpenRelease
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showUpdateDialog && availableUpdate != null) {
+        UpdateAvailableDialog(
+            release = availableUpdate.release,
+            currentVersion = availableUpdate.currentVersion,
+            onDownload = handleDownloadUpdate,
+            onOpenBrowser = handleOpenRelease,
+            onDismiss = { showUpdateDialog = false }
+        )
     }
 }

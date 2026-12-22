@@ -286,7 +286,10 @@ service cloud.firestore {
       );
       allow create: if isSignedIn() && isValidId(examId) &&
         isValidExamSummary(incoming()) &&
-        (incoming().studentId == request.auth.uid || incoming().managerId == request.auth.uid) &&
+        (incoming().studentId == request.auth.uid ||
+          (incoming().managerId == request.auth.uid &&
+            exists(/databases/$(database)/documents/studentSummaries/$(incoming().studentId)) &&
+            get(/databases/$(database)/documents/studentSummaries/$(incoming().studentId)).data.managerId == request.auth.uid)) &&
         incoming().keys().hasAll(['studentId', 'studentName', 'publisher', 'bookletName', 'examDate', 'examType', 'totalNet', 'totalCorrect', 'totalWrong', 'totalBlank', 'subjectResults', 'parentIds', 'teacherIds', 'createdAt', 'updatedAt']) &&
         incoming().keys().hasOnly(['studentId', 'studentName', 'publisher', 'bookletName', 'examDate', 'examType', 'totalNet', 'totalCorrect', 'totalWrong', 'totalBlank', 'pdfAttachedName', 'subjectResults', 'courseId', 'classId', 'managerId', 'parentIds', 'teacherIds', 'createdAt', 'updatedAt']);
       allow update: if isSignedIn() && isValidId(examId) &&
@@ -318,7 +321,8 @@ service cloud.firestore {
       );
       allow create: if isSignedIn() && isValidId(studentId) &&
         isValidStudentSummary(incoming()) &&
-        (incoming().studentId == request.auth.uid || incoming().managerId == request.auth.uid) &&
+        incoming().studentId == request.auth.uid &&
+        studentId == request.auth.uid &&
         incoming().keys().hasAll(['studentId', 'displayName', 'gradeLevel', 'gradeStage', 'averageNet', 'lastExamNet', 'lastExamName', 'classRank', 'courseRank', 'generalEvaluation', 'parentIds', 'teacherIds', 'createdAt', 'updatedAt']) &&
         incoming().keys().hasOnly(['studentId', 'displayName', 'gradeLevel', 'gradeStage', 'averageNet', 'lastExamNet', 'lastExamName', 'classRank', 'courseRank', 'generalEvaluation', 'courseId', 'classId', 'managerId', 'parentIds', 'teacherIds', 'createdAt', 'updatedAt']);
       allow update: if isSignedIn() && isValidId(studentId) &&
@@ -330,8 +334,8 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'gradeLevel', 'gradeStage', 'averageNet', 'lastExamNet', 'lastExamName', 'classRank', 'courseRank', 'generalEvaluation', 'courseId', 'classId', 'managerId', 'parentIds', 'teacherIds', 'updatedAt'])) ||
           // Parent self-link branch: may only add own UID to parentIds
           (incoming().diff(existing()).affectedKeys().hasOnly(['parentIds', 'updatedAt']) &&
-            request.auth.uid in incoming().parentIds &&
-            incoming().parentIds.hasAll(existing().parentIds))
+            incoming().parentIds.hasAll(existing().parentIds) &&
+            incoming().parentIds.toSet().difference(existing().parentIds.toSet()).hasOnly([request.auth.uid]))
         );
       allow delete: if isOwner(studentId) && isValidId(studentId);
     }
@@ -413,10 +417,11 @@ service cloud.firestore {
           (
             (existing().managerId == request.auth.uid &&
               incoming().diff(existing()).affectedKeys().hasOnly(['name', 'gradeLevel', 'joinCode', 'teacherIds', 'studentIds', 'studentCount', 'updatedAt'])) ||
-            // Student self-join branch
+            // Student self-join branch: may only add own UID and keep studentCount accurate
             (incoming().diff(existing()).affectedKeys().hasOnly(['studentIds', 'studentCount', 'updatedAt']) &&
-              request.auth.uid in incoming().studentIds &&
-              incoming().studentIds.hasAll(existing().studentIds))
+              incoming().studentIds.hasAll(existing().studentIds) &&
+              incoming().studentIds.toSet().difference(existing().studentIds.toSet()).hasOnly([request.auth.uid]) &&
+              incoming().studentCount == incoming().studentIds.size())
           );
         allow delete: if isSignedIn() && isValidId(classId) && existing().managerId == request.auth.uid;
       }

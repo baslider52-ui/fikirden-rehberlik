@@ -66,9 +66,7 @@ import com.example.ui.FikirdenUiState
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.NetTrendChart
 import com.example.ui.components.SubjectBarChart
-import com.example.ui.theme.NavyDeep
-import com.example.ui.theme.RoyalBlue
-import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.SemanticColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -110,7 +108,7 @@ fun StudentExamsScreen(
                         text = "Denemelerim",
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
-                        color = NavyDeep
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = Curriculum.netFormulaLabel(gradeLevel),
@@ -121,7 +119,7 @@ fun StudentExamsScreen(
                 Button(
                     onClick = { showAddSheet = true },
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                     modifier = Modifier.testTag("add_exam_button")
                 ) {
                     Icon(Icons.Outlined.Add, contentDescription = null)
@@ -144,7 +142,7 @@ fun StudentExamsScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Genel Net Gelişimi", style = MaterialTheme.typography.titleMedium, color = NavyDeep)
+                        Text("Genel Net Gelişimi", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                         NetTrendChart(
                             labels = state.exams.mapIndexed { idx, e -> e.examDate.take(5).ifBlank { "D${idx + 1}" } },
                             values = state.exams.map { it.totalNet }
@@ -164,7 +162,7 @@ fun StudentExamsScreen(
                         Button(
                             onClick = { showAddSheet = true },
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue)
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
                         ) { Text("Deneme Ekle") }
                     }
                 )
@@ -194,12 +192,12 @@ fun StudentExamsScreen(
                                 Text(
                                     text = "${exam.examType} • ${exam.examDate}",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = RoyalBlue
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
                                     text = exam.publisher,
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = NavyDeep,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -218,7 +216,7 @@ fun StudentExamsScreen(
                                         text = "${Curriculum.formatNet(exam.totalNet)} Net",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = NavyDeep,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
                                 }
@@ -230,16 +228,16 @@ fun StudentExamsScreen(
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Text("D: ${exam.totalCorrect}", style = MaterialTheme.typography.bodySmall, color = SuccessGreen, fontWeight = FontWeight.SemiBold)
+                            Text("D: ${exam.totalCorrect}", style = MaterialTheme.typography.bodySmall, color = SemanticColors.successContent(), fontWeight = FontWeight.SemiBold)
                             Text("Y: ${exam.totalWrong}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
                             Text("B: ${exam.totalBlank}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (exam.pdfAttachedName.isNotBlank()) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.Outlined.PictureAsPdf, contentDescription = "PDF", tint = RoyalBlue, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Outlined.PictureAsPdf, contentDescription = "PDF", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
                                     Text(
                                         text = exam.pdfAttachedName,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = RoyalBlue,
+                                        color = MaterialTheme.colorScheme.primary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -267,10 +265,12 @@ fun StudentExamsScreen(
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var publisher by remember { mutableStateOf("") }
         var bookletName by remember { mutableStateOf("") }
+        var publisherError by remember { mutableStateOf<String?>(null) }
+        var bookletError by remember { mutableStateOf<String?>(null) }
         var examDate by remember {
             mutableStateOf(SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR")).format(Date()))
         }
-        var examType by remember { mutableStateOf(examTypes.first()) }
+        var examType by remember(examTypes) { mutableStateOf(examTypes.firstOrNull() ?: "TYT") }
         var pdfName by remember { mutableStateOf("") }
 
         val correctMap = remember { mutableStateMapOf<String, String>() }
@@ -299,20 +299,30 @@ fun StudentExamsScreen(
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Yeni Deneme Ekle", style = MaterialTheme.typography.headlineSmall, color = NavyDeep)
-                Text(Curriculum.netFormulaLabel(gradeLevel), style = MaterialTheme.typography.bodySmall, color = RoyalBlue)
+                Text("Yeni Deneme Ekle", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
+                Text(Curriculum.netFormulaLabel(gradeLevel), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
 
                 OutlinedTextField(
                     value = publisher,
-                    onValueChange = { publisher = it },
+                    onValueChange = {
+                        publisher = it
+                        if (publisherError != null) publisherError = null
+                    },
                     label = { Text("Yayın Adı") },
+                    isError = publisherError != null,
+                    supportingText = publisherError?.let { msg -> { Text(msg) } },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("exam_publisher_input")
                 )
                 OutlinedTextField(
                     value = bookletName,
-                    onValueChange = { bookletName = it },
+                    onValueChange = {
+                        bookletName = it
+                        if (bookletError != null) bookletError = null
+                    },
                     label = { Text("Kitapçık Adı") },
+                    isError = bookletError != null,
+                    supportingText = bookletError?.let { msg -> { Text(msg) } },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("exam_booklet_input")
                 )
@@ -359,7 +369,7 @@ fun StudentExamsScreen(
                             Text(
                                 text = "${Curriculum.formatNet(liveNet)} net",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = RoyalBlue,
+                                color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -394,20 +404,26 @@ fun StudentExamsScreen(
 
                 Button(
                     onClick = {
-                        val results = subjects.take(6).map { sub ->
-                            Curriculum.calculateSubjectResult(
-                                subject = sub.name,
-                                correct = correctMap[sub.name].orEmpty().toIntOrNull() ?: 0,
-                                wrong = wrongMap[sub.name].orEmpty().toIntOrNull() ?: 0,
-                                blank = blankMap[sub.name].orEmpty().toIntOrNull() ?: 0,
-                                gradeLevel = gradeLevel
-                            )
+                        val pubBlank = publisher.isBlank()
+                        val bookBlank = bookletName.isBlank()
+                        publisherError = if (pubBlank) "Yayın adı zorunludur." else null
+                        bookletError = if (bookBlank) "Kitapçık adı zorunludur." else null
+                        if (!pubBlank && !bookBlank) {
+                            val results = subjects.take(6).map { sub ->
+                                Curriculum.calculateSubjectResult(
+                                    subject = sub.name,
+                                    correct = correctMap[sub.name].orEmpty().toIntOrNull() ?: 0,
+                                    wrong = wrongMap[sub.name].orEmpty().toIntOrNull() ?: 0,
+                                    blank = blankMap[sub.name].orEmpty().toIntOrNull() ?: 0,
+                                    gradeLevel = gradeLevel
+                                )
+                            }
+                            onAddExam(publisher, bookletName, examDate, examType, pdfName, results)
+                            showAddSheet = false
                         }
-                        onAddExam(publisher, bookletName, examDate, examType, pdfName, results)
-                        showAddSheet = false
                     },
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                     modifier = Modifier.fillMaxWidth().height(52.dp).testTag("save_exam_button")
                 ) {
                     Text("Denemeyi Kaydet ve Hesapla")

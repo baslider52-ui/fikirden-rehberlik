@@ -63,8 +63,6 @@ import com.example.ui.components.MetricStatCard
 import com.example.ui.components.NetTrendChart
 import com.example.ui.components.PrivacyNoticeCard
 import com.example.ui.components.SubjectBarChart
-import com.example.ui.theme.NavyDeep
-import com.example.ui.theme.RoyalBlue
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import kotlinx.coroutines.launch
 
@@ -138,7 +136,7 @@ fun ParentScreen(
                         text = if (showExamsOnly) "Deneme Sonuçları" else "Veli Paneli",
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
-                        color = NavyDeep
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "Genel gelişim takibi",
@@ -163,13 +161,13 @@ fun ParentScreen(
                                 Text(
                                     text = state.selectedChild?.displayName?.substringBefore(" ") ?: "Öğrenci",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = NavyDeep,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Icon(
                                     imageVector = Icons.Outlined.ArrowDropDown,
                                     contentDescription = "Öğrenci değiştir",
-                                    tint = NavyDeep
+                                    tint = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -188,7 +186,7 @@ fun ParentScreen(
                                 )
                             }
                             DropdownMenuItem(
-                                text = { Text("+ Başka Öğrenci Bağla", color = RoyalBlue, fontWeight = FontWeight.Bold) },
+                                text = { Text("+ Başka Öğrenci Bağla", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) },
                                 onClick = {
                                     dropdownExpanded = false
                                     showLinkDialog = true
@@ -232,7 +230,7 @@ fun ParentScreen(
                             Icon(
                                 imageVector = Icons.Outlined.QrCodeScanner,
                                 contentDescription = "QR Kod ile bağlan",
-                                tint = RoyalBlue,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(32.dp)
                             )
                         }
@@ -240,7 +238,7 @@ fun ParentScreen(
                             text = "Öğrencimi Bağla",
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
-                            color = NavyDeep
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = "Öğrencinizin Profil > Velimi Bağla ekranındaki QR kodu tarayarak veya bağlantı kodunu girerek gelişimini takip edin.",
@@ -252,7 +250,7 @@ fun ParentScreen(
                         Button(
                             onClick = { startZeroPermissionQrScan() },
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)
@@ -296,7 +294,7 @@ fun ParentScreen(
                             value = Curriculum.formatNet(child.averageNet),
                             subtitle = "${child.gradeLevel}. Sınıf",
                             icon = Icons.Outlined.Assessment,
-                            accentColor = NavyDeep,
+                            accentColor = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -314,7 +312,7 @@ fun ParentScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Deneme Net Gelişimi", style = MaterialTheme.typography.titleMedium, color = NavyDeep)
+                            Text("Deneme Net Gelişimi", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                             NetTrendChart(
                                 labels = childExams.map { it.examDate.take(5) },
                                 values = childExams.map { it.totalNet }
@@ -335,7 +333,7 @@ fun ParentScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text("Genel Değerlendirme", style = MaterialTheme.typography.titleMedium, color = NavyDeep)
+                            Text("Genel Değerlendirme", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                             Text(
                                 text = child.generalEvaluation.ifBlank { "Henüz genel değerlendirme bulunmuyor." },
                                 style = MaterialTheme.typography.bodyMedium,
@@ -355,7 +353,7 @@ fun ParentScreen(
                     )
                 }
             } else {
-                item { Text("Deneme Kayıtları", style = MaterialTheme.typography.titleMedium, color = NavyDeep) }
+                item { Text("Deneme Kayıtları", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface) }
                 items(childExams.reversed(), key = { it.id }) { exam ->
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -374,7 +372,7 @@ fun ParentScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("${exam.publisher} · ${exam.bookletName}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NavyDeep)
+                                    Text("${exam.publisher} · ${exam.bookletName}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                                     Text("${exam.examType} • ${exam.examDate}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Surface(
@@ -384,7 +382,7 @@ fun ParentScreen(
                                     Text(
                                         text = "${Curriculum.formatNet(exam.totalNet)} net",
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = NavyDeep,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
@@ -426,7 +424,10 @@ fun ParentScreen(
                     }
                     OutlinedTextField(
                         value = manualCode,
-                        onValueChange = { manualCode = it.uppercase() },
+                        onValueChange = {
+                            manualCode = it.uppercase()
+                            if (scanError != null) scanError = null
+                        },
                         label = { Text("Bağlantı Kodu") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -438,9 +439,15 @@ fun ParentScreen(
             },
             confirmButton = {
                 Button(onClick = {
-                    onLinkStudentCode(manualCode)
-                    manualCode = ""
-                    showLinkDialog = false
+                    val trimmed = manualCode.trim()
+                    if (trimmed.length < 4) {
+                        scanError = "Lütfen en az 4 karakterli geçerli bir bağlantı kodu girin."
+                    } else {
+                        onLinkStudentCode(trimmed)
+                        manualCode = ""
+                        scanError = null
+                        showLinkDialog = false
+                    }
                 }) { Text("Bağla") }
             },
             dismissButton = {

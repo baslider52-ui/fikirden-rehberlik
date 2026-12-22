@@ -62,9 +62,8 @@ import com.example.R
 import com.example.data.Curriculum
 import com.example.model.GradeStage
 import com.example.model.UserRole
-import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.PureWhite
-import com.example.ui.theme.RoyalBlue
+import androidx.compose.material3.Surface
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -84,7 +83,7 @@ fun OnboardingScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(PureWhite)
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
@@ -99,18 +98,26 @@ fun OnboardingScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.logo_fikirden_rehberlik),
-                    contentDescription = stringResource(R.string.app_name),
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(44.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = PureWhite,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.logo_fikirden_rehberlik),
+                        contentDescription = stringResource(R.string.app_name),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .padding(4.dp)
+                    )
+                }
                 Column {
                     Text(
                         text = "Hesap Kurulumu",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
-                        color = NavyDeep
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
                         text = "Rolünüzü seçerek profilinizi tamamlayın.",
@@ -135,7 +142,7 @@ fun OnboardingScreen(
                 text = "Öğrenci veya Veli Kaydı",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = NavyDeep
+                color = MaterialTheme.colorScheme.onBackground
             )
 
             listOf(UserRole.STUDENT, UserRole.PARENT).forEach { role ->
@@ -154,12 +161,12 @@ fun OnboardingScreen(
                 Text(
                     text = "Öğretmen veya Kurs Yöneticisi misiniz?",
                     style = MaterialTheme.typography.labelLarge,
-                    color = RoyalBlue
+                    color = MaterialTheme.colorScheme.primary
                 )
                 Icon(
                     imageVector = if (showInstitutionRoles) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                     contentDescription = null,
-                    tint = RoyalBlue
+                    tint = MaterialTheme.colorScheme.primary
                 )
             }
 
@@ -181,7 +188,7 @@ fun OnboardingScreen(
                         text = "Sınıf Seviyeniz",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = NavyDeep
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -263,14 +270,21 @@ fun OnboardingScreen(
                 },
                 enabled = !isLoading,
                 shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
                     .testTag("onboarding_continue_button")
             ) {
                 if (isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        strokeWidth = 2.dp
+                    )
                 } else {
                     Text("Profili Oluştur", style = MaterialTheme.typography.labelLarge)
                 }
@@ -303,7 +317,7 @@ private fun OnboardingRoleCard(
         ),
         border = BorderStroke(
             width = if (isSelected) 1.5.dp else 1.dp,
-            color = if (isSelected) RoyalBlue else MaterialTheme.colorScheme.outlineVariant
+            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
@@ -316,13 +330,13 @@ private fun OnboardingRoleCard(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(if (isSelected) RoyalBlue else MaterialTheme.colorScheme.secondaryContainer),
+                    .background(if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = role.label,
-                    tint = if (isSelected) Color.White else RoyalBlue
+                    tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -330,19 +344,23 @@ private fun OnboardingRoleCard(
                     text = role.label,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = NavyDeep
+                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = role.description,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
             }
             if (isSelected) {
                 Icon(
                     imageVector = Icons.Outlined.CheckCircle,
                     contentDescription = "Seçili",
-                    tint = RoyalBlue
+                    tint = MaterialTheme.colorScheme.primary
                 )
             }
         }

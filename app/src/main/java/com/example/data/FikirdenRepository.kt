@@ -161,6 +161,40 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun syncStudentSummaryStats(
+        lastExamNet: Double,
+        lastExamName: String,
+        averageNet: Double
+    ) {
+        runCatching {
+            val uid = requireUserId()
+            db.collection("studentSummaries").document(uid).update(
+                mapOf(
+                    "lastExamNet" to lastExamNet,
+                    "lastExamName" to lastExamName.trim().take(120),
+                    "averageNet" to averageNet,
+                    "generalEvaluation" to "Son deneme: ${Curriculum.formatNet(lastExamNet)} net • Genel ortalama: ${Curriculum.formatNet(averageNet)} net.",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
+    suspend fun syncStudentSummaryGrade(gradeLevel: Int) {
+        runCatching {
+            val uid = requireUserId()
+            val safeGrade = gradeLevel.coerceIn(5, 12)
+            val stage = GradeStage.fromGrade(safeGrade)
+            db.collection("studentSummaries").document(uid).update(
+                mapOf(
+                    "gradeLevel" to safeGrade,
+                    "gradeStage" to stage.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
     // --- Resource Books (Owner Only) ---
     fun observeResourceBooks(userId: String): Flow<List<ResourceBook>> = flow {
         val path = "users/$userId/resourceBooks"
@@ -413,13 +447,21 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
             val managerId = snap.getString("managerId") ?: ""
 
             val classRef = db.collection("courses").document(courseId).collection("classes").document(classId)
-            classRef.update(
-                mapOf(
-                    "studentIds" to FieldValue.arrayUnion(studentUid),
-                    "studentCount" to FieldValue.increment(1),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            db.runTransaction { tx ->
+                val classSnap = tx.get(classRef)
+                val currentIds = (classSnap.get("studentIds") as? List<*>)
+                    ?.filterIsInstance<String>()
+                    ?: emptyList()
+                val updatedIds = if (studentUid in currentIds) currentIds else currentIds + studentUid
+                tx.update(
+                    classRef,
+                    mapOf(
+                        "studentIds" to updatedIds,
+                        "studentCount" to updatedIds.size,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            ).await()
+            }.await()
 
             db.collection("users").document(studentUid).update(
                 mapOf(
@@ -464,6 +506,16 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            runCatching {
+                db.collection("studentSummaries").document(uid).update(
+                    mapOf(
+                        "courseId" to "",
+                        "classId" to "",
+                        "managerId" to "",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

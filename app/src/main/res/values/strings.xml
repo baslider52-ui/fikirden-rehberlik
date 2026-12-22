@@ -19,4 +19,10 @@
     <string name="about_rule_major_title">Ana Sürüm (1+)</string>
     <string name="about_rule_major_desc">Aynı geçiş kuralı tüm ana sürümler için geçerlidir (ör. v2.21.12 → v3.0.0).</string>
     <string name="about_prototype_note">Fikirden Rehberlik; öğrenci, veli, öğretmen ve kurs yönetimleri için sade ve güvenli gelişim takibi sunar.</string>
+    <string name="github_releases_repo" translatable="false"></string>
+    <string name="update_section_title">Uygulama Güncellemeleri</string>
+    <string name="update_repo_label">GitHub Sürüm Deposu (kullanici/repo)</string>
+    <string name="update_check_button">Güncelleme Kontrol Et</string>
+    <string name="update_download_button">Yeni Sürümü İndir</string>
+    <string name="update_open_release_button">GitHub’da Aç</string>
 </resources>
