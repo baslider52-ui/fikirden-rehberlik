@@ -1,0 +1,255 @@
+package com.example.model
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+enum class UserRole(val label: String, val shortLabel: String, val description: String) {
+    STUDENT("Öğrenci", "Öğrenci", "Ders, deneme, kaynak ve AI soru analizi takibi"),
+    PARENT("Veli", "Veli", "QR ile bağlanıp genel deneme ve gelişim takibi"),
+    TEACHER("Öğretmen", "Öğretmen", "Atanan sınıflarda ayrıntılı konu ve ders analizi"),
+    COURSE_MANAGER("Kurs Yöneticisi", "Yönetici", "Sınıf, öğretmen, katılım kodu ve toplu deneme yönetimi");
+
+    companion object {
+        fun fromRaw(raw: String?): UserRole =
+            entries.firstOrNull { it.name == raw } ?: STUDENT
+    }
+}
+
+enum class GradeStage(val label: String, val examLabel: String) {
+    MIDDLE_SCHOOL("Ortaokul (5-8)", "LGS"),
+    HIGH_SCHOOL("Lise (9-12)", "YKS"),
+    NONE("Genel", "Genel");
+
+    companion object {
+        fun fromRaw(raw: String?): GradeStage =
+            entries.firstOrNull { it.name == raw } ?: NONE
+
+        fun fromGrade(grade: Int): GradeStage = when (grade) {
+            in 5..8 -> MIDDLE_SCHOOL
+            in 9..12 -> HIGH_SCHOOL
+            else -> NONE
+        }
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UserProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val email: String = "",
+    val role: String = UserRole.STUDENT.name,
+    val gradeLevel: Int = 8,
+    val gradeStage: String = GradeStage.MIDDLE_SCHOOL.name,
+    val linkCode: String = "",
+    val courseId: String = "",
+    val classId: String = "",
+    val courseName: String = "",
+    val className: String = "",
+    val parentIds: List<String> = emptyList(),
+    val linkedStudentIds: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val parsedRole: UserRole get() = UserRole.fromRaw(role)
+    val parsedStage: GradeStage get() = GradeStage.fromRaw(gradeStage)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ResourceBook(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val publisher: String = "",
+    val subject: String = "",
+    val totalTests: Int = 20,
+    val completedTests: Int = 0,
+    val totalQuestions: Int = 400,
+    val solvedQuestions: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val progressFraction: Float
+        get() = if (totalQuestions <= 0) 0f else (solvedQuestions.toFloat() / totalQuestions).coerceIn(0f, 1f)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class SubjectResult(
+    val subject: String = "",
+    val correct: Int = 0,
+    val wrong: Int = 0,
+    val blank: Int = 0,
+    val net: Double = 0.0
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ExamSummary(
+    @DocumentId val id: String = "",
+    val studentId: String = "",
+    val studentName: String = "",
+    val publisher: String = "",
+    val bookletName: String = "",
+    val examDate: String = "",
+    val examType: String = "TYT",
+    val totalNet: Double = 0.0,
+    val totalCorrect: Int = 0,
+    val totalWrong: Int = 0,
+    val totalBlank: Int = 0,
+    val pdfAttachedName: String = "",
+    val subjectResults: List<SubjectResult> = emptyList(),
+    val courseId: String = "",
+    val classId: String = "",
+    val managerId: String = "",
+    val parentIds: List<String> = emptyList(),
+    val teacherIds: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class StudentSummary(
+    @DocumentId val id: String = "",
+    val studentId: String = "",
+    val displayName: String = "",
+    val gradeLevel: Int = 8,
+    val gradeStage: String = GradeStage.MIDDLE_SCHOOL.name,
+    val averageNet: Double = 0.0,
+    val lastExamNet: Double = 0.0,
+    val lastExamName: String = "",
+    val classRank: Int = 0,
+    val courseRank: Int = 0,
+    val generalEvaluation: String = "",
+    val courseId: String = "",
+    val classId: String = "",
+    val managerId: String = "",
+    val parentIds: List<String> = emptyList(),
+    val teacherIds: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PrivateQuestion(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val subject: String = "",
+    val topic: String = "",
+    val studentWrongAnswer: String = "",
+    val attachmentNames: List<String> = emptyList(),
+    val attachmentCount: Int = 0,
+    val correctAnswer: String = "",
+    val errorType: String = "",
+    val solutionSummary: String = "",
+    val explanation: String = "",
+    val studyRecommendations: List<String> = emptyList(),
+    val demoAnalysis: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class QuizQuestionItem(
+    val id: String,
+    val subject: String,
+    val topic: String,
+    val questionText: String,
+    val options: List<String>,
+    val correctIndex: Int,
+    val explanation: String
+)
+
+data class GeneratedQuiz(
+    val id: String,
+    val title: String,
+    val subject: String,
+    val questions: List<QuizQuestionItem>,
+    val demoGenerated: Boolean = false,
+    val selectedAnswers: Map<Int, Int> = emptyMap(),
+    val submitted: Boolean = false
+) {
+    val score: Int
+        get() = questions.indices.count { selectedAnswers[it] == questions[it].correctIndex }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Course(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val managerId: String = "",
+    val joinCode: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CourseClass(
+    @DocumentId val id: String = "",
+    val courseId: String = "",
+    val managerId: String = "",
+    val name: String = "",
+    val gradeLevel: Int = 12,
+    val joinCode: String = "",
+    val teacherIds: List<String> = emptyList(),
+    val studentIds: List<String> = emptyList(),
+    val studentCount: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BulkExam(
+    @DocumentId val id: String = "",
+    val courseId: String = "",
+    val classId: String = "",
+    val managerId: String = "",
+    val teacherIds: List<String> = emptyList(),
+    val publisher: String = "",
+    val bookletName: String = "",
+    val examDate: String = "",
+    val examType: String = "TYT",
+    val resultsCount: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class TopicInsight(
+    val subject: String,
+    val topic: String,
+    val masteryPercent: Int,
+    val errorCount: Int,
+    val dominantErrorType: String
+)
+
+data class TeacherPerson(
+    val id: String,
+    val name: String,
+    val branch: String
+)
+
+data class RankedStudent(
+    val studentId: String,
+    val name: String,
+    val className: String,
+    val averageNet: Double,
+    val lastNet: Double,
+    val classRank: Int,
+    val courseRank: Int
+)
+
+sealed interface UiState<out T> {
+    data object Idle : UiState<Nothing>
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}

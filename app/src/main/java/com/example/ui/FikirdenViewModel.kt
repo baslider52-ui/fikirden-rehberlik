@@ -1,0 +1,680 @@
+package com.example.ui
+
+import android.content.Context
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.AiRepository
+import com.example.data.Curriculum
+import com.example.data.FikirdenRepository
+import com.example.data.FirebaseAiRepository
+import com.example.data.QuestionAttachment
+import com.example.model.BulkExam
+import com.example.model.Course
+import com.example.model.CourseClass
+import com.example.model.ExamSummary
+import com.example.model.GeneratedQuiz
+import com.example.model.GradeStage
+import com.example.model.PrivateQuestion
+import com.example.model.RankedStudent
+import com.example.model.ResourceBook
+import com.example.model.StudentSummary
+import com.example.model.SubjectResult
+import com.example.model.TeacherPerson
+import com.example.model.TopicInsight
+import com.example.model.UiState
+import com.example.model.UserProfile
+import com.example.model.UserRole
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+data class FikirdenUiState(
+    val needsOnboarding: Boolean = false,
+    val profile: UserProfile? = null,
+    val isLoading: Boolean = false,
+    val snackMessage: String? = null,
+    val errorMessage: String? = null,
+
+    // Student data
+    val books: List<ResourceBook> = emptyList(),
+    val exams: List<ExamSummary> = emptyList(),
+    val privateQuestions: List<PrivateQuestion> = emptyList(),
+    val rankings: List<RankedStudent> = emptyList(),
+
+    // AI Question Analysis & Quiz
+    val aiAnalysisState: UiState<PrivateQuestion> = UiState.Idle,
+    val quizState: UiState<GeneratedQuiz> = UiState.Idle,
+    val activeQuiz: GeneratedQuiz? = null,
+
+    // Parent data (strictly NO privateQuestions / AI data!)
+    val linkedStudents: List<StudentSummary> = emptyList(),
+    val selectedChildId: String? = null,
+    val childExams: Map<String, List<ExamSummary>> = emptyMap(),
+
+    // Teacher data (assigned classes & topic insights, NO private question files)
+    val assignedStudents: List<StudentSummary> = emptyList(),
+    val selectedTeacherStudentId: String? = null,
+    val topicInsights: List<TopicInsight> = emptyList(),
+
+    // Course Manager data
+    val managedCourse: Course? = null,
+    val courseClasses: List<CourseClass> = emptyList(),
+    val teachers: List<TeacherPerson> = emptyList(),
+    val bulkExams: List<BulkExam> = emptyList()
+) {
+    val activeRole: UserRole get() = profile?.parsedRole ?: UserRole.STUDENT
+    val activeGradeLevel: Int get() = profile?.gradeLevel?.takeIf { it in 5..12 } ?: 12
+    val activeStage: GradeStage get() = GradeStage.fromGrade(activeGradeLevel)
+    val selectedChild: StudentSummary? get() = linkedStudents.firstOrNull { it.studentId == selectedChildId } ?: linkedStudents.firstOrNull()
+    val selectedTeacherStudent: StudentSummary? get() = assignedStudents.firstOrNull { it.studentId == selectedTeacherStudentId } ?: assignedStudents.firstOrNull()
+}
+
+class FikirdenViewModel(
+    private val repository: FikirdenRepository,
+    private val aiRepository: AiRepository = FirebaseAiRepository(),
+    private val currentUserId: String,
+    private val initialEmail: String = "",
+    private val initialDisplayName: String = ""
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(FikirdenUiState(isLoading = true))
+    val uiState: StateFlow<FikirdenUiState> = _uiState.asStateFlow()
+
+    private var profileJob: Job? = null
+    private var booksJob: Job? = null
+    private var examsJob: Job? = null
+    private var questionsJob: Job? = null
+    private var linkedJob: Job? = null
+    private var teacherJob: Job? = null
+    private var courseJob: Job? = null
+    private var classesJob: Job? = null
+    private var bulkExamsJob: Job? = null
+    private var lastObservedRole: UserRole? = null
+
+    init {
+        startAuthenticatedObservers()
+    }
+
+    private fun startAuthenticatedObservers() {
+        if (currentUserId.isBlank()) return
+
+        profileJob?.cancel()
+        profileJob = viewModelScope.launch {
+            repository.observeUserProfile(currentUserId)
+                .catch { error -> handleStreamFailure("Profil yüklenemedi", error) }
+                .collect { profile ->
+                    if (profile == null) {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                needsOnboarding = true,
+                                profile = null
+                            )
+                        }
+                    } else {
+                        val roleChanged = lastObservedRole != profile.parsedRole
+                        lastObservedRole = profile.parsedRole
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                needsOnboarding = false,
+                                profile = profile
+                            )
+                        }
+                        if (roleChanged) {
+                            attachRoleListeners(profile)
+                        }
+                    }
+                }
+        }
+    }
+
+    private fun attachRoleListeners(profile: UserProfile) {
+        booksJob?.cancel()
+        examsJob?.cancel()
+        questionsJob?.cancel()
+        linkedJob?.cancel()
+        teacherJob?.cancel()
+        courseJob?.cancel()
+        classesJob?.cancel()
+        bulkExamsJob?.cancel()
+
+        when (profile.parsedRole) {
+            UserRole.STUDENT -> {
+                booksJob = viewModelScope.launch {
+                    repository.observeResourceBooks(currentUserId)
+                        .catch { handleStreamFailure("Kaynaklar yüklenemedi", it) }
+                        .collect { books -> _uiState.update { it.copy(books = books) } }
+                }
+                examsJob = viewModelScope.launch {
+                    repository.observeStudentExams(currentUserId)
+                        .catch { handleStreamFailure("Denemeler yüklenemedi", it) }
+                        .collect { exams -> _uiState.update { it.copy(exams = exams) } }
+                }
+                questionsJob = viewModelScope.launch {
+                    repository.observePrivateQuestions(currentUserId)
+                        .catch { handleStreamFailure("Sorular yüklenemedi", it) }
+                        .collect { qs -> _uiState.update { it.copy(privateQuestions = qs) } }
+                }
+            }
+            UserRole.PARENT -> {
+                linkedJob = viewModelScope.launch {
+                    repository.observeLinkedStudentsForParent(currentUserId)
+                        .catch { handleStreamFailure("Bağlı öğrenciler yüklenemedi", it) }
+                        .collect { students ->
+                            _uiState.update { s ->
+                                s.copy(
+                                    linkedStudents = students,
+                                    selectedChildId = s.selectedChildId?.takeIf { id -> students.any { it.studentId == id } }
+                                        ?: students.firstOrNull()?.studentId
+                                )
+                            }
+                            if (students.isNotEmpty()) observeChildExams()
+                        }
+                }
+            }
+            UserRole.TEACHER -> {
+                teacherJob = viewModelScope.launch {
+                    repository.observeAssignedStudentsForTeacher(currentUserId)
+                        .catch { handleStreamFailure("Öğrenci listesi yüklenemedi", it) }
+                        .collect { students ->
+                            _uiState.update { s ->
+                                s.copy(
+                                    assignedStudents = students,
+                                    selectedTeacherStudentId = s.selectedTeacherStudentId?.takeIf { id -> students.any { it.studentId == id } }
+                                        ?: students.firstOrNull()?.studentId
+                                )
+                            }
+                        }
+                }
+            }
+            UserRole.COURSE_MANAGER -> {
+                courseJob = viewModelScope.launch {
+                    repository.observeManagedCourses(currentUserId)
+                        .catch { handleStreamFailure("Kurs bilgileri yüklenemedi", it) }
+                        .collect { courses ->
+                            val active = courses.firstOrNull()
+                            _uiState.update { it.copy(managedCourse = active) }
+                            if (active != null) {
+                                observeCourseDetails(active.id)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    private fun observeCourseDetails(courseId: String) {
+        classesJob?.cancel()
+        classesJob = viewModelScope.launch {
+            repository.observeCourseClasses(courseId, currentUserId)
+                .catch { handleStreamFailure("Sınıflar yüklenemedi", it) }
+                .collect { classes -> _uiState.update { it.copy(courseClasses = classes) } }
+        }
+        bulkExamsJob?.cancel()
+        bulkExamsJob = viewModelScope.launch {
+            repository.observeBulkExams(courseId, currentUserId)
+                .catch { handleStreamFailure("Toplu denemeler yüklenemedi", it) }
+                .collect { exams -> _uiState.update { it.copy(bulkExams = exams) } }
+        }
+    }
+
+    private fun observeChildExams() {
+        if (examsJob?.isActive == true) return
+        examsJob = viewModelScope.launch {
+            repository.observeExamsForParent(currentUserId)
+                .catch { handleStreamFailure("Öğrenci denemeleri yüklenemedi", it) }
+                .collect { exams ->
+                    _uiState.update { s ->
+                        s.copy(childExams = exams.groupBy { it.studentId })
+                    }
+                }
+        }
+    }
+
+    private fun handleStreamFailure(prefix: String, error: Throwable) {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val rootError = firestoreError ?: error
+        Log.w(TAG, prefix, rootError)
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                errorMessage = "$prefix: ${rootError.message ?: "Bilinmeyen hata"}"
+            )
+        }
+    }
+
+    fun clearMessage() {
+        _uiState.update { it.copy(snackMessage = null, errorMessage = null) }
+    }
+
+    fun completeOnboarding(
+        displayName: String,
+        role: UserRole,
+        gradeLevel: Int,
+        optionalCourseCode: String
+    ) {
+        val safeName = displayName.trim().ifBlank { initialDisplayName.ifBlank { "Kullanıcı" } }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            val result = repository.upsertUserProfile(
+                displayName = safeName,
+                email = initialEmail,
+                role = role,
+                gradeLevel = gradeLevel
+            )
+            result.onSuccess { profile ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        needsOnboarding = false,
+                        profile = profile,
+                        snackMessage = "Hoş geldiniz, ${profile.displayName}."
+                    )
+                }
+                if (role == UserRole.STUDENT && optionalCourseCode.isNotBlank()) {
+                    joinCourse(optionalCourseCode)
+                }
+            }.onFailure { e ->
+                _uiState.update {
+                    it.copy(isLoading = false, errorMessage = e.localizedMessage ?: "Profil kaydedilemedi.")
+                }
+            }
+        }
+    }
+
+    fun updateGradeLevel(gradeLevel: Int) {
+        val profile = _uiState.value.profile ?: return
+        val safeGrade = gradeLevel.coerceIn(5, 12)
+        viewModelScope.launch {
+            repository.upsertUserProfile(profile.displayName, profile.email, profile.parsedRole, safeGrade)
+                .onSuccess { updated ->
+                    _uiState.update {
+                        it.copy(profile = updated, snackMessage = "$safeGrade. sınıf olarak güncellendi.")
+                    }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Güncellenemedi.") }
+                }
+        }
+    }
+
+    fun joinCourse(code: String) {
+        val clean = code.trim().uppercase()
+        if (clean.length < 4) {
+            _uiState.update { it.copy(errorMessage = "Lütfen geçerli bir kurs katılım kodu girin.") }
+            return
+        }
+        viewModelScope.launch {
+            repository.joinCourseByCode(clean)
+                .onSuccess { info ->
+                    _uiState.update { it.copy(snackMessage = "Kursa katılındı: $info") }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Kursa katılınamadı.") }
+                }
+        }
+    }
+
+    fun leaveCourse() {
+        val profile = _uiState.value.profile ?: return
+        if (profile.courseId.isBlank()) return
+        viewModelScope.launch {
+            repository.leaveCourse(profile)
+                .onSuccess {
+                    _uiState.update { it.copy(snackMessage = "Kurs bağlantısı kaldırıldı.") }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Kurs bağlantısı kaldırılamadı.") }
+                }
+        }
+    }
+
+    // --- Books ---
+    fun addResourceBook(
+        title: String,
+        publisher: String,
+        subject: String,
+        totalTests: Int,
+        totalQuestions: Int
+    ) {
+        if (title.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Lütfen kitap adını girin.") }
+            return
+        }
+        viewModelScope.launch {
+            repository.addResourceBook(title, publisher, subject, totalTests, totalQuestions)
+                .onSuccess { _uiState.update { it.copy(snackMessage = "Kaynak kitap kaydedildi.") } }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Kitap eklenemedi.") } }
+        }
+    }
+
+    fun updateBookProgress(book: ResourceBook, completedTests: Int, solvedQuestions: Int) {
+        val safeTests = completedTests.coerceIn(0, book.totalTests)
+        val safeQuestions = solvedQuestions.coerceIn(0, book.totalQuestions)
+        viewModelScope.launch {
+            repository.updateBookProgress(book.id, safeTests, book.totalTests, safeQuestions, book.totalQuestions)
+                .onSuccess { _uiState.update { it.copy(snackMessage = "İlerleme güncellendi.") } }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Güncelleme başarısız.") } }
+        }
+    }
+
+    // --- Exams ---
+    fun addExam(
+        publisher: String,
+        bookletName: String,
+        examDate: String,
+        examType: String,
+        pdfAttachedName: String,
+        subjectResults: List<SubjectResult>
+    ) {
+        if (publisher.isBlank() || bookletName.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Yayın ve kitapçık adı zorunludur.") }
+            return
+        }
+        val totalC = subjectResults.sumOf { it.correct }
+        val totalW = subjectResults.sumOf { it.wrong }
+        val totalB = subjectResults.sumOf { it.blank }
+        val totalNet = (subjectResults.sumOf { it.net } * 100.0).toInt() / 100.0
+        val profile = _uiState.value.profile
+        val exam = ExamSummary(
+            id = UUID.randomUUID().toString(),
+            studentId = profile?.userId ?: currentUserId,
+            studentName = profile?.displayName ?: "Öğrenci",
+            publisher = publisher.trim(),
+            bookletName = bookletName.trim(),
+            examDate = examDate.ifBlank {
+                SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR")).format(Date())
+            },
+            examType = examType,
+            totalNet = totalNet,
+            totalCorrect = totalC,
+            totalWrong = totalW,
+            totalBlank = totalB,
+            pdfAttachedName = pdfAttachedName,
+            subjectResults = subjectResults,
+            courseId = profile?.courseId.orEmpty(),
+            classId = profile?.classId.orEmpty(),
+            parentIds = profile?.parentIds.orEmpty()
+        )
+        viewModelScope.launch {
+            repository.addExamSummary(exam)
+                .onSuccess {
+                    _uiState.update { it.copy(snackMessage = "Deneme kaydedildi (${Curriculum.formatNet(totalNet)} net).") }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Deneme kaydedilemedi.") }
+                }
+        }
+    }
+
+    // --- Gemini AI Question Analysis ---
+    fun analyzeQuestion(
+        context: Context,
+        subject: String,
+        topic: String,
+        wrongAnswer: String,
+        attachments: List<QuestionAttachment>
+    ) {
+        val grade = _uiState.value.activeGradeLevel
+        viewModelScope.launch {
+            _uiState.update { it.copy(aiAnalysisState = UiState.Loading) }
+            val result = aiRepository.analyzeQuestion(
+                context = context,
+                subject = subject,
+                topic = topic,
+                gradeLevel = grade,
+                studentWrongAnswer = wrongAnswer,
+                attachments = attachments
+            )
+            result.onSuccess { analysis ->
+                val saved = PrivateQuestion(
+                    id = UUID.randomUUID().toString(),
+                    userId = _uiState.value.profile?.userId ?: currentUserId,
+                    subject = subject,
+                    topic = topic.ifBlank { "Genel" },
+                    studentWrongAnswer = wrongAnswer,
+                    attachmentNames = attachments.map { it.displayName },
+                    attachmentCount = attachments.size,
+                    correctAnswer = analysis.correctAnswer,
+                    errorType = analysis.errorType,
+                    solutionSummary = analysis.solutionSummary,
+                    explanation = analysis.explanation,
+                    studyRecommendations = analysis.studyRecommendations,
+                    demoAnalysis = false
+                )
+                repository.savePrivateQuestionAnalysis(
+                    subject = subject,
+                    topic = topic.ifBlank { "Genel" },
+                    wrongAnswer = wrongAnswer,
+                    attachmentNames = attachments.map { it.displayName },
+                    analysis = analysis
+                )
+                _uiState.update { s ->
+                    s.copy(
+                        aiAnalysisState = UiState.Success(saved),
+                        snackMessage = "Soru analizi tamamlandı."
+                    )
+                }
+            }.onFailure { e ->
+                _uiState.update {
+                    it.copy(
+                        aiAnalysisState = UiState.Error(
+                            e.localizedMessage ?: "Soru analizi sırasında bir hata oluştu."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun generatePracticeQuiz(subject: String) {
+        val grade = _uiState.value.activeGradeLevel
+        val recent = _uiState.value.privateQuestions
+        viewModelScope.launch {
+            _uiState.update { it.copy(quizState = UiState.Loading) }
+            aiRepository.generatePracticeQuiz(subject, grade, recent)
+                .onSuccess { quiz ->
+                    _uiState.update {
+                        it.copy(
+                            quizState = UiState.Success(quiz),
+                            activeQuiz = quiz,
+                            snackMessage = "Kişisel alıştırma testi hazır."
+                        )
+                    }
+                }
+                .onFailure { e ->
+                    _uiState.update {
+                        it.copy(quizState = UiState.Error(e.localizedMessage ?: "Test üretilemedi."))
+                    }
+                }
+        }
+    }
+
+    fun selectQuizAnswer(questionIndex: Int, optionIndex: Int) {
+        val quiz = _uiState.value.activeQuiz ?: return
+        if (quiz.submitted) return
+        _uiState.update {
+            it.copy(activeQuiz = quiz.copy(selectedAnswers = quiz.selectedAnswers + (questionIndex to optionIndex)))
+        }
+    }
+
+    fun submitQuiz() {
+        val quiz = _uiState.value.activeQuiz ?: return
+        _uiState.update {
+            it.copy(
+                activeQuiz = quiz.copy(submitted = true),
+                snackMessage = "Test değerlendirildi: ${quiz.score}/${quiz.questions.size} doğru."
+            )
+        }
+    }
+
+    // --- Parent Functions ---
+    fun selectChild(studentId: String) {
+        _uiState.update { it.copy(selectedChildId = studentId) }
+        observeChildExams()
+    }
+
+    fun linkStudentByQrOrCode(rawCode: String) {
+        if (rawCode.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Lütfen geçerli bir QR veya bağlantı kodu girin.") }
+            return
+        }
+        viewModelScope.launch {
+            repository.linkStudentByCode(rawCode)
+                .onSuccess { studentName ->
+                    _uiState.update { it.copy(snackMessage = "$studentName başarıyla bağlandı.") }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Öğrenci bağlanamadı.") }
+                }
+        }
+    }
+
+    // --- Teacher Functions ---
+    fun selectTeacherStudent(studentId: String) {
+        _uiState.update { it.copy(selectedTeacherStudentId = studentId) }
+    }
+
+    // --- Course Manager Functions ---
+    fun createCourse(name: String) {
+        if (name.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Kurs adı boş olamaz.") }
+            return
+        }
+        viewModelScope.launch {
+            repository.createCourse(name)
+                .onSuccess { course ->
+                    _uiState.update {
+                        it.copy(
+                            managedCourse = course,
+                            snackMessage = "${course.name} kursu oluşturuldu."
+                        )
+                    }
+                    observeCourseDetails(course.id)
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Kurs oluşturulamadı.") }
+                }
+        }
+    }
+
+    fun createClass(name: String, gradeLevel: Int) {
+        if (name.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Sınıf adı boş olamaz.") }
+            return
+        }
+        val course = _uiState.value.managedCourse
+        if (course == null) {
+            _uiState.update { it.copy(errorMessage = "Sınıf eklemeden önce bir kurs oluşturun.") }
+            return
+        }
+        viewModelScope.launch {
+            repository.createCourseClass(course.id, course.name, name, gradeLevel)
+                .onSuccess { cls ->
+                    _uiState.update {
+                        it.copy(snackMessage = "${cls.name} oluşturuldu (Kod: ${cls.joinCode}).")
+                    }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Sınıf oluşturulamadı.") }
+                }
+        }
+    }
+
+    fun regenerateClassJoinCode(classId: String) {
+        val course = _uiState.value.managedCourse ?: return
+        val cls = _uiState.value.courseClasses.firstOrNull { it.id == classId } ?: return
+        viewModelScope.launch {
+            repository.regenerateClassJoinCode(course.id, course.name, cls)
+                .onSuccess { code ->
+                    _uiState.update { it.copy(snackMessage = "Yeni katılım kodu üretildi: $code") }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Kod güncellenemedi.") }
+                }
+        }
+    }
+
+    fun toggleTeacherInClass(classId: String, teacherId: String) {
+        val course = _uiState.value.managedCourse ?: return
+        val cls = _uiState.value.courseClasses.firstOrNull { it.id == classId } ?: return
+        val updated = if (teacherId in cls.teacherIds) cls.teacherIds - teacherId else cls.teacherIds + teacherId
+        viewModelScope.launch {
+            repository.updateClassTeachers(course.id, classId, updated)
+                .onSuccess { _uiState.update { it.copy(snackMessage = "Öğretmen ataması güncellendi.") } }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Atama güncellenemedi.") } }
+        }
+    }
+
+    fun removeStudentFromClass(classId: String, studentId: String) {
+        val course = _uiState.value.managedCourse ?: return
+        val cls = _uiState.value.courseClasses.firstOrNull { it.id == classId } ?: return
+        val updated = cls.studentIds - studentId
+        viewModelScope.launch {
+            repository.updateClassStudents(course.id, classId, updated)
+                .onSuccess { _uiState.update { it.copy(snackMessage = "Öğrenci sınıftan çıkarıldı.") } }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Öğrenci çıkarılamadı.") } }
+        }
+    }
+
+    fun uploadBulkExam(
+        classId: String,
+        publisher: String,
+        bookletName: String,
+        examDate: String,
+        examType: String,
+        studentNets: Map<String, Double>
+    ) {
+        val cls = _uiState.value.courseClasses.firstOrNull { it.id == classId } ?: return
+        viewModelScope.launch {
+            repository.uploadBulkExamRecord(
+                cls = cls,
+                publisher = publisher,
+                bookletName = bookletName,
+                examDate = examDate,
+                examType = examType,
+                resultsCount = studentNets.size
+            ).onSuccess {
+                _uiState.update {
+                    it.copy(snackMessage = "Toplu deneme kaydedildi (${studentNets.size} öğrenci).")
+                }
+            }.onFailure { e ->
+                _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Toplu deneme kaydedilemedi.") }
+            }
+        }
+    }
+
+    fun regenerateLinkCode() {
+        val profile = _uiState.value.profile ?: return
+        viewModelScope.launch {
+            repository.regenerateLinkCode(profile)
+                .onSuccess { code ->
+                    _uiState.update {
+                        it.copy(snackMessage = "Yeni veli bağlantı kodu oluşturuldu: $code")
+                    }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Kod yenilenemedi.") }
+                }
+        }
+    }
+
+    companion object {
+        private const val TAG = "FikirdenVM"
+    }
+}

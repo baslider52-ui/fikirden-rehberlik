@@ -1,0 +1,451 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Assessment
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.TrendingUp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.example.core.QrHelper
+import com.example.data.Curriculum
+import com.example.ui.FikirdenUiState
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.MetricStatCard
+import com.example.ui.components.NetTrendChart
+import com.example.ui.components.PrivacyNoticeCard
+import com.example.ui.components.SubjectBarChart
+import com.example.ui.theme.NavyDeep
+import com.example.ui.theme.RoyalBlue
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import kotlinx.coroutines.launch
+
+@Composable
+fun ParentScreen(
+    state: FikirdenUiState,
+    showExamsOnly: Boolean,
+    onSelectChild: (String) -> Unit,
+    onLinkStudentCode: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var dropdownExpanded by remember { mutableStateOf(false) }
+    var showLinkDialog by remember { mutableStateOf(false) }
+    var manualCode by remember { mutableStateOf("") }
+    var scanError by remember { mutableStateOf<String?>(null) }
+
+    val galleryQrLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val decoded = QrHelper.decodeQrFromUri(context, uri)
+                if (!decoded.isNullOrBlank()) {
+                    onLinkStudentCode(decoded)
+                    showLinkDialog = false
+                } else {
+                    scanError = "Seçilen görselde geçerli bir QR kod bulunamadı."
+                }
+            }
+        }
+    }
+
+    fun startZeroPermissionQrScan() {
+        scanError = null
+        try {
+            val scanner = GmsBarcodeScanning.getClient(context)
+            scanner.startScan()
+                .addOnSuccessListener { barcode ->
+                    val raw = barcode.rawValue
+                    if (!raw.isNullOrBlank()) {
+                        onLinkStudentCode(raw)
+                        showLinkDialog = false
+                    }
+                }
+                .addOnFailureListener {
+                    scanError = "Kamera QR tarayıcısı bu cihazda kullanılamıyor. Galeriden QR seçin veya kodu manuel girin."
+                    showLinkDialog = true
+                }
+        } catch (_: Exception) {
+            scanError = "QR tarayıcı başlatılamadı. Kodu manuel girebilirsiniz."
+            showLinkDialog = true
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (showExamsOnly) "Deneme Sonuçları" else "Veli Paneli",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = NavyDeep
+                    )
+                    Text(
+                        text = "Genel gelişim takibi",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (state.linkedStudents.isNotEmpty()) {
+                    Box {
+                        Surface(
+                            onClick = { dropdownExpanded = true },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.testTag("parent_child_switcher")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = state.selectedChild?.displayName?.substringBefore(" ") ?: "Öğrenci",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = NavyDeep,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.ArrowDropDown,
+                                    contentDescription = "Öğrenci değiştir",
+                                    tint = NavyDeep
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = dropdownExpanded,
+                            onDismissRequest = { dropdownExpanded = false }
+                        ) {
+                            state.linkedStudents.forEach { student ->
+                                DropdownMenuItem(
+                                    text = { Text("${student.displayName} (${student.gradeLevel}. Sınıf)") },
+                                    onClick = {
+                                        onSelectChild(student.studentId)
+                                        dropdownExpanded = false
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("+ Başka Öğrenci Bağla", color = RoyalBlue, fontWeight = FontWeight.Bold) },
+                                onClick = {
+                                    dropdownExpanded = false
+                                    showLinkDialog = true
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            PrivacyNoticeCard(
+                text = "Veli görünümünde yalnızca genel deneme sonuçları, ders gelişimi ve genel değerlendirme paylaşılır. Öğrencinin özel soru fotoğrafları ve sohbeti gizlidir."
+            )
+        }
+
+        if (state.linkedStudents.isEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.QrCodeScanner,
+                                contentDescription = "QR Kod ile bağlan",
+                                tint = RoyalBlue,
+                                modifier = Modifier.size(32.dp)
+                            )
+                        }
+                        Text(
+                            text = "Öğrencimi Bağla",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = NavyDeep
+                        )
+                        Text(
+                            text = "Öğrencinizin Profil > Velimi Bağla ekranındaki QR kodu tarayarak veya bağlantı kodunu girerek gelişimini takip edin.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Button(
+                            onClick = { startZeroPermissionQrScan() },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("parent_scan_qr_button")
+                        ) {
+                            Icon(Icons.Outlined.QrCodeScanner, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("QR Kod Tara")
+                        }
+                        OutlinedButton(
+                            onClick = { showLinkDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            Text("Kod ile veya Galeriden Bağla")
+                        }
+                    }
+                }
+            }
+        } else {
+            val child = state.selectedChild ?: return@LazyColumn
+            val childExams = state.childExams[child.studentId].orEmpty()
+
+            if (!showExamsOnly) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        MetricStatCard(
+                            title = "Son Deneme",
+                            value = "${Curriculum.formatNet(child.lastExamNet)} net",
+                            subtitle = child.lastExamName.ifBlank { "Henüz kayıt yok" },
+                            icon = Icons.Outlined.TrendingUp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricStatCard(
+                            title = "Genel Ort.",
+                            value = Curriculum.formatNet(child.averageNet),
+                            subtitle = "${child.gradeLevel}. Sınıf",
+                            icon = Icons.Outlined.Assessment,
+                            accentColor = NavyDeep,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Deneme Net Gelişimi", style = MaterialTheme.typography.titleMedium, color = NavyDeep)
+                            NetTrendChart(
+                                labels = childExams.map { it.examDate.take(5) },
+                                values = childExams.map { it.totalNet }
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("Genel Değerlendirme", style = MaterialTheme.typography.titleMedium, color = NavyDeep)
+                            Text(
+                                text = child.generalEvaluation.ifBlank { "Henüz genel değerlendirme bulunmuyor." },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (childExams.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        icon = Icons.Outlined.Assessment,
+                        title = "Henüz deneme kaydı yok",
+                        description = "Öğrenciniz ilk deneme sonucunu eklediğinde özet sonuçlar burada görünecektir."
+                    )
+                }
+            } else {
+                item { Text("Deneme Kayıtları", style = MaterialTheme.typography.titleMedium, color = NavyDeep) }
+                items(childExams.reversed(), key = { it.id }) { exam ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${exam.publisher} · ${exam.bookletName}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NavyDeep)
+                                    Text("${exam.examType} • ${exam.examDate}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        text = "${Curriculum.formatNet(exam.totalNet)} net",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = NavyDeep,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                            if (showExamsOnly || exam == childExams.last()) {
+                                SubjectBarChart(items = exam.subjectResults.map { it.subject to it.net })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+
+    if (showLinkDialog) {
+        AlertDialog(
+            onDismissRequest = { showLinkDialog = false },
+            title = { Text("Öğrenci Bağla") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Öğrencinizin QR kodunu galeriden seçin veya 8 haneli bağlantı kodunu girin.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            galleryQrLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Galeriden QR Görseli Seç")
+                    }
+                    OutlinedTextField(
+                        value = manualCode,
+                        onValueChange = { manualCode = it.uppercase() },
+                        label = { Text("Bağlantı Kodu") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (!scanError.isNullOrBlank()) {
+                        Text(scanError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onLinkStudentCode(manualCode)
+                    manualCode = ""
+                    showLinkDialog = false
+                }) { Text("Bağla") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLinkDialog = false }) { Text("Kapat") }
+            }
+        )
+    }
+}

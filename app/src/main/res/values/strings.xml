@@ -1,3 +1,22 @@
 <resources>
     <string name="app_name">Fikirden Rehberlik</string>
+    <string name="settings_section_title">Ayarlar</string>
+    <string name="settings_about_title">Hakkında</string>
+    <string name="settings_about_subtitle">Sürüm %1$s</string>
+    <string name="about_breadcrumb">Ayarlar &gt; Hakkında</string>
+    <string name="about_back_content_description">Profile geri dön</string>
+    <string name="about_app_tagline">Eğitim Takip ve Rehberlik Platformu</string>
+    <string name="about_version_info_title">Sürüm Bilgileri</string>
+    <string name="about_current_version_label">Mevcut Sürüm</string>
+    <string name="about_next_version_label">Sonraki Sürüm</string>
+    <string name="about_format_label">Sürüm Biçimi</string>
+    <string name="about_format_value">vANA.ORTA.YAMA</string>
+    <string name="about_rules_title">Sürüm Numaralandırma Kuralları</string>
+    <string name="about_rule_patch_title">Yama Sürümü (0–12)</string>
+    <string name="about_rule_patch_desc">Her yeni sürümde son sayı 0–12 arasında artar. v1.0.12 sonrasında v1.1.0 gelir.</string>
+    <string name="about_rule_minor_title">Orta Sürüm (0–21)</string>
+    <string name="about_rule_minor_desc">Ortadaki sayı 0–21 arasında tutulur. v1.21.12 sonrasında v2.0.0 gelir.</string>
+    <string name="about_rule_major_title">Ana Sürüm (1+)</string>
+    <string name="about_rule_major_desc">Aynı geçiş kuralı tüm ana sürümler için geçerlidir (ör. v2.21.12 → v3.0.0).</string>
+    <string name="about_prototype_note">Fikirden Rehberlik; öğrenci, veli, öğretmen ve kurs yönetimleri için sade ve güvenli gelişim takibi sunar.</string>
 </resources>

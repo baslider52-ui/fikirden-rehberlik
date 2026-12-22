@@ -1,0 +1,344 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.Curriculum
+import com.example.model.ResourceBook
+import com.example.ui.FikirdenUiState
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.theme.NavyDeep
+import com.example.ui.theme.RoyalBlue
+
+@Composable
+fun StudentResourcesScreen(
+    state: FikirdenUiState,
+    onAddBook: (title: String, publisher: String, subject: String, totalTests: Int, totalQuestions: Int) -> Unit,
+    onUpdateProgress: (book: ResourceBook, completedTests: Int, solvedQuestions: Int) -> Unit
+) {
+    val subjects = remember(state.activeGradeLevel) { Curriculum.subjectsForGrade(state.activeGradeLevel) }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var editingBook by remember { mutableStateOf<ResourceBook?>(null) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Kaynak Kitaplarım",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = NavyDeep
+                    )
+                    Text(
+                        text = "Çözülen test ve soru sayılarınızı kaydedin.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Button(
+                    onClick = { showAddDialog = true },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                    modifier = Modifier.testTag("add_book_button")
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Ekle")
+                }
+            }
+        }
+
+        if (state.books.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    icon = Icons.Outlined.MenuBook,
+                    title = "Henüz kaynak kitap eklemediniz",
+                    description = "Çalıştığınız soru bankalarını ekleyip test bazlı ilerlemenizi takip edin.",
+                    action = {
+                        Button(
+                            onClick = { showAddDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue)
+                        ) { Text("İlk Kitabı Ekle") }
+                    }
+                )
+            }
+        } else {
+            items(state.books, key = { it.id }) { book ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = book.subject,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = RoyalBlue,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = book.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = NavyDeep,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = book.publisher,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = "%${(book.progressFraction * 100).toInt()}",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = RoyalBlue
+                            )
+                        }
+
+                        LinearProgressIndicator(
+                            progress = { book.progressFraction },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(6.dp)),
+                            color = RoyalBlue,
+                            trackColor = MaterialTheme.colorScheme.primaryContainer
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Test: ${book.completedTests} / ${book.totalTests}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Soru: ${book.solvedQuestions} / ${book.totalQuestions}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val approxPerTest = (book.totalQuestions / book.totalTests.coerceAtLeast(1)).coerceAtLeast(10)
+                                    onUpdateProgress(
+                                        book,
+                                        book.completedTests + 1,
+                                        book.solvedQuestions + approxPerTest
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("+1 Test")
+                            }
+                            Button(
+                                onClick = { editingBook = book },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("İlerleme Gir")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+
+    if (showAddDialog) {
+        var title by remember { mutableStateOf("") }
+        var publisher by remember { mutableStateOf("") }
+        var subject by remember { mutableStateOf(subjects.firstOrNull()?.name ?: "Matematik") }
+        var totalTests by remember { mutableStateOf("") }
+        var totalQuestions by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showAddDialog = false },
+            title = { Text("Kaynak Kitap Ekle") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Kitap Adı") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = publisher,
+                        onValueChange = { publisher = it },
+                        label = { Text("Yayınevi") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Ders", style = MaterialTheme.typography.labelMedium)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(subjects) { s ->
+                            FilterChip(
+                                selected = subject == s.name,
+                                onClick = { subject = s.name },
+                                label = { Text(s.shortName) }
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = totalTests,
+                            onValueChange = { totalTests = it.filter(Char::isDigit) },
+                            label = { Text("Toplam Test") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = totalQuestions,
+                            onValueChange = { totalQuestions = it.filter(Char::isDigit) },
+                            label = { Text("Toplam Soru") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onAddBook(
+                        title,
+                        publisher,
+                        subject,
+                        totalTests.toIntOrNull() ?: 20,
+                        totalQuestions.toIntOrNull() ?: 400
+                    )
+                    showAddDialog = false
+                }) { Text("Kaydet") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddDialog = false }) { Text("İptal") }
+            }
+        )
+    }
+
+    editingBook?.let { book ->
+        var completedTests by remember(book.id) { mutableStateOf(book.completedTests.toString()) }
+        var solvedQuestions by remember(book.id) { mutableStateOf(book.solvedQuestions.toString()) }
+
+        AlertDialog(
+            onDismissRequest = { editingBook = null },
+            title = { Text("İlerleme Güncelle") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(book.title, style = MaterialTheme.typography.titleSmall)
+                    OutlinedTextField(
+                        value = completedTests,
+                        onValueChange = { completedTests = it.filter(Char::isDigit) },
+                        label = { Text("Çözülen Test (Maks ${book.totalTests})") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = solvedQuestions,
+                        onValueChange = { solvedQuestions = it.filter(Char::isDigit) },
+                        label = { Text("Çözülen Soru (Maks ${book.totalQuestions})") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onUpdateProgress(
+                        book,
+                        completedTests.toIntOrNull() ?: book.completedTests,
+                        solvedQuestions.toIntOrNull() ?: book.solvedQuestions
+                    )
+                    editingBook = null
+                }) { Text("Güncelle") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingBook = null }) { Text("Vazgeç") }
+            }
+        )
+    }
+}

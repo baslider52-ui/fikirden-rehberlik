@@ -1,0 +1,398 @@
+package com.example.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Analytics
+import androidx.compose.material.icons.outlined.Assessment
+import androidx.compose.material.icons.outlined.Class
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.R
+import com.example.data.AuthHelper
+import com.example.data.FikirdenRepository
+import com.example.model.UserRole
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.CourseManagerScreen
+import com.example.ui.screens.OnboardingScreen
+import com.example.ui.screens.ParentScreen
+import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.StudentExamsScreen
+import com.example.ui.screens.StudentHomeScreen
+import com.example.ui.screens.StudentQuestionsScreen
+import com.example.ui.screens.StudentResourcesScreen
+import com.example.ui.screens.TeacherScreen
+import com.example.ui.theme.NavyDeep
+import com.example.ui.theme.RoyalBlue
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+
+private data class NavTabItem(
+    val label: String,
+    val icon: ImageVector,
+    val testTag: String
+)
+
+@Composable
+fun FikirdenApp() {
+    val auth = remember { Firebase.auth }
+    var currentUser by remember { mutableStateOf(auth.currentUser) }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            currentUser = firebaseAuth.currentUser
+        }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
+
+    LaunchedEffect(Unit) {
+        if (currentUser == null) {
+            AuthHelper.attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                scope = scope,
+                onAuthSuccess = { currentUser = auth.currentUser },
+                onUnauthenticated = { /* Stay on AuthScreen */ }
+            )
+        }
+    }
+
+    val user = currentUser
+
+    if (user != null) {
+        val uid = user.uid
+        key(uid) {
+            val vm: FikirdenViewModel = viewModel(
+                key = "auth_$uid",
+                factory = viewModelFactory {
+                    initializer {
+                        val app = checkNotNull(this[APPLICATION_KEY])
+                        val dbId = app.getString(R.string.firestore_database_id)
+                        val db = FirebaseFirestore.getInstance(dbId)
+                        FikirdenViewModel(
+                            repository = FikirdenRepository(db),
+                            currentUserId = uid,
+                            initialEmail = user.email.orEmpty(),
+                            initialDisplayName = user.displayName.orEmpty()
+                        )
+                    }
+                }
+            )
+            AuthenticatedShell(
+                viewModel = vm,
+                onSignOut = {
+                    AuthHelper.signOut(credentialManager, scope) {
+                        currentUser = null
+                    }
+                }
+            )
+        }
+    } else {
+        AuthScreen(
+            onGoogleAuthSuccess = { currentUser = auth.currentUser }
+        )
+    }
+}
+
+@Composable
+private fun AuthenticatedShell(
+    viewModel: FikirdenViewModel,
+    onSignOut: () -> Unit
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(state.snackMessage, state.errorMessage) {
+        val msg = state.snackMessage ?: state.errorMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearMessage()
+        }
+    }
+
+    if (state.isLoading && state.profile == null) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = RoyalBlue)
+        }
+        return
+    }
+
+    if (state.needsOnboarding || state.profile == null) {
+        OnboardingScreen(
+            initialName = state.profile?.displayName.orEmpty(),
+            isLoading = state.isLoading,
+            errorMessage = state.errorMessage,
+            onComplete = { name, role, grade, courseCode ->
+                viewModel.completeOnboarding(name, role, grade, courseCode)
+            }
+        )
+        return
+    }
+
+    val role = state.activeRole
+    var selectedTab by remember(role) { mutableIntStateOf(0) }
+
+    BackHandler(enabled = selectedTab != 0) {
+        selectedTab = 0
+    }
+
+    val navItems = remember(role) {
+        when (role) {
+            UserRole.STUDENT -> listOf(
+                NavTabItem("Ana Sayfa", Icons.Outlined.Home, "nav_student_home"),
+                NavTabItem("Denemeler", Icons.Outlined.Assessment, "nav_student_exams"),
+                NavTabItem("Soru Analizi", Icons.Outlined.Psychology, "nav_student_ai"),
+                NavTabItem("Kaynaklar", Icons.Outlined.MenuBook, "nav_student_resources"),
+                NavTabItem("Profil", Icons.Outlined.Person, "nav_profile")
+            )
+            UserRole.PARENT -> listOf(
+                NavTabItem("Genel", Icons.Outlined.Home, "nav_parent_home"),
+                NavTabItem("Denemeler", Icons.Outlined.Assessment, "nav_parent_exams"),
+                NavTabItem("Profil", Icons.Outlined.Person, "nav_profile")
+            )
+            UserRole.TEACHER -> listOf(
+                NavTabItem("Sınıflarım", Icons.Outlined.Groups, "nav_teacher_classes"),
+                NavTabItem("Analiz", Icons.Outlined.Analytics, "nav_teacher_analysis"),
+                NavTabItem("Profil", Icons.Outlined.Person, "nav_profile")
+            )
+            UserRole.COURSE_MANAGER -> listOf(
+                NavTabItem("Genel", Icons.Outlined.Dashboard, "nav_manager_home"),
+                NavTabItem("Sınıflar", Icons.Outlined.Class, "nav_manager_classes"),
+                NavTabItem("Toplu Deneme", Icons.Outlined.UploadFile, "nav_manager_bulk"),
+                NavTabItem("Profil", Icons.Outlined.Person, "nav_profile")
+            )
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (!useRail) {
+                    androidx.compose.foundation.layout.Column {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 0.dp
+                        ) {
+                            navItems.forEachIndexed { idx, item ->
+                                NavigationBarItem(
+                                    selected = selectedTab == idx,
+                                    onClick = { selectedTab = idx },
+                                    icon = {
+                                        Icon(
+                                            imageVector = item.icon,
+                                            contentDescription = item.label
+                                        )
+                                    },
+                                    label = { Text(item.label, maxLines = 1) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = RoyalBlue,
+                                        selectedTextColor = RoyalBlue,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                    ),
+                                    modifier = Modifier.testTag(item.testTag)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useRail) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                        navItems.forEachIndexed { idx, item ->
+                            NavigationRailItem(
+                                selected = selectedTab == idx,
+                                onClick = { selectedTab = idx },
+                                icon = {
+                                    Icon(
+                                        imageVector = item.icon,
+                                        contentDescription = item.label
+                                    )
+                                },
+                                label = { Text(item.label) }
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                ) {
+                    when (role) {
+                        UserRole.STUDENT -> when (selectedTab) {
+                            0 -> StudentHomeScreen(
+                                state = state,
+                                onJoinCourse = viewModel::joinCourse,
+                                onOpenQuestions = { selectedTab = 2 },
+                                onOpenExams = { selectedTab = 1 },
+                                onOpenResources = { selectedTab = 3 }
+                            )
+                            1 -> StudentExamsScreen(
+                                state = state,
+                                onAddExam = viewModel::addExam
+                            )
+                            2 -> StudentQuestionsScreen(
+                                state = state,
+                                onAnalyzeQuestion = { subject, topic, wrong, atts ->
+                                    viewModel.analyzeQuestion(context, subject, topic, wrong, atts)
+                                },
+                                onGenerateQuiz = viewModel::generatePracticeQuiz,
+                                onSelectQuizAnswer = viewModel::selectQuizAnswer,
+                                onSubmitQuiz = viewModel::submitQuiz
+                            )
+                            3 -> StudentResourcesScreen(
+                                state = state,
+                                onAddBook = viewModel::addResourceBook,
+                                onUpdateProgress = viewModel::updateBookProgress
+                            )
+                            else -> ProfileScreen(
+                                state = state,
+                                onUpdateGrade = viewModel::updateGradeLevel,
+                                onJoinCourse = viewModel::joinCourse,
+                                onLeaveCourse = viewModel::leaveCourse,
+                                onRegenerateLinkCode = viewModel::regenerateLinkCode,
+                                onSignOut = onSignOut
+                            )
+                        }
+
+                        UserRole.PARENT -> when (selectedTab) {
+                            0 -> ParentScreen(
+                                state = state,
+                                showExamsOnly = false,
+                                onSelectChild = viewModel::selectChild,
+                                onLinkStudentCode = viewModel::linkStudentByQrOrCode
+                            )
+                            1 -> ParentScreen(
+                                state = state,
+                                showExamsOnly = true,
+                                onSelectChild = viewModel::selectChild,
+                                onLinkStudentCode = viewModel::linkStudentByQrOrCode
+                            )
+                            else -> ProfileScreen(
+                                state = state,
+                                onUpdateGrade = viewModel::updateGradeLevel,
+                                onJoinCourse = viewModel::joinCourse,
+                                onLeaveCourse = viewModel::leaveCourse,
+                                onRegenerateLinkCode = viewModel::regenerateLinkCode,
+                                onSignOut = onSignOut
+                            )
+                        }
+
+                        UserRole.TEACHER -> when (selectedTab) {
+                            0 -> TeacherScreen(
+                                state = state,
+                                showAnalysisTab = false,
+                                onSelectStudent = { id ->
+                                    viewModel.selectTeacherStudent(id)
+                                    selectedTab = 1
+                                }
+                            )
+                            1 -> TeacherScreen(
+                                state = state,
+                                showAnalysisTab = true,
+                                onSelectStudent = viewModel::selectTeacherStudent
+                            )
+                            else -> ProfileScreen(
+                                state = state,
+                                onUpdateGrade = viewModel::updateGradeLevel,
+                                onJoinCourse = viewModel::joinCourse,
+                                onLeaveCourse = viewModel::leaveCourse,
+                                onRegenerateLinkCode = viewModel::regenerateLinkCode,
+                                onSignOut = onSignOut
+                            )
+                        }
+
+                        UserRole.COURSE_MANAGER -> when (selectedTab) {
+                            0, 1, 2 -> CourseManagerScreen(
+                                state = state,
+                                tabIndex = selectedTab,
+                                onCreateCourse = viewModel::createCourse,
+                                onCreateClass = viewModel::createClass,
+                                onRegenerateJoinCode = viewModel::regenerateClassJoinCode,
+                                onToggleTeacher = viewModel::toggleTeacherInClass,
+                                onRemoveStudent = viewModel::removeStudentFromClass,
+                                onUploadBulkExam = viewModel::uploadBulkExam
+                            )
+                            else -> ProfileScreen(
+                                state = state,
+                                onUpdateGrade = viewModel::updateGradeLevel,
+                                onJoinCourse = viewModel::joinCourse,
+                                onLeaveCourse = viewModel::leaveCourse,
+                                onRegenerateLinkCode = viewModel::regenerateLinkCode,
+                                onSignOut = onSignOut
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

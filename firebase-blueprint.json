@@ -1,0 +1,260 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile storing role, grade level, optional course linkage, and parent/student link references.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user." },
+        "displayName": { "type": "string", "description": "Full display name shown in app." },
+        "email": { "type": "string", "description": "User email address (private to owner)." },
+        "role": { "type": "string", "enum": ["STUDENT", "PARENT", "TEACHER", "COURSE_MANAGER"] },
+        "gradeLevel": { "type": "integer", "description": "5 to 12 for students, 0 for other roles." },
+        "gradeStage": { "type": "string", "enum": ["MIDDLE_SCHOOL", "HIGH_SCHOOL", "NONE"] },
+        "linkCode": { "type": "string", "description": "Unique student pairing code encoded into QR." },
+        "courseId": { "type": "string", "description": "Optional enrolled or managed course ID." },
+        "classId": { "type": "string", "description": "Optional assigned class ID." },
+        "courseName": { "type": "string", "description": "Optional course display name." },
+        "className": { "type": "string", "description": "Optional class display name." },
+        "parentIds": { "type": "array", "description": "Bounded list of linked parent UIDs (<=10)." },
+        "linkedStudentIds": { "type": "array", "description": "Bounded list of linked student UIDs for parents (<=10)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "displayName", "email", "role", "gradeLevel", "gradeStage", "linkCode", "parentIds", "linkedStudentIds", "createdAt", "updatedAt"]
+    },
+    "ResourceBook": {
+      "title": "ResourceBook",
+      "description": "Student resource book tracking solved tests and questions.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "publisher": { "type": "string" },
+        "subject": { "type": "string" },
+        "totalTests": { "type": "integer" },
+        "completedTests": { "type": "integer" },
+        "totalQuestions": { "type": "integer" },
+        "solvedQuestions": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "publisher", "subject", "totalTests", "completedTests", "totalQuestions", "solvedQuestions", "createdAt", "updatedAt"]
+    },
+    "PrivateQuestion": {
+      "title": "PrivateQuestion",
+      "description": "Strictly private student uploaded question metadata and Gemini AI analysis. Never shared with parents, teachers, or managers.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "subject": { "type": "string" },
+        "topic": { "type": "string" },
+        "studentWrongAnswer": { "type": "string" },
+        "attachmentNames": { "type": "array" },
+        "attachmentCount": { "type": "integer" },
+        "correctAnswer": { "type": "string" },
+        "errorType": { "type": "string" },
+        "solutionSummary": { "type": "string" },
+        "explanation": { "type": "string" },
+        "studyRecommendations": { "type": "array" },
+        "isDemoAnalysis": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "subject", "topic", "studentWrongAnswer", "attachmentNames", "attachmentCount", "correctAnswer", "errorType", "solutionSummary", "explanation", "studyRecommendations", "createdAt", "updatedAt"]
+    },
+    "PracticeQuiz": {
+      "title": "PracticeQuiz",
+      "description": "Private personalized AI-generated practice quiz for a student.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "subject": { "type": "string" },
+        "questionCount": { "type": "integer" },
+        "score": { "type": "integer" },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "subject", "questionCount", "score", "completed", "createdAt", "updatedAt"]
+    },
+    "ExamSummary": {
+      "title": "ExamSummary",
+      "description": "Shared non-private exam summary readable by student, linked parents, assigned teachers, and course manager.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "publisher": { "type": "string" },
+        "bookletName": { "type": "string" },
+        "examDate": { "type": "string" },
+        "examType": { "type": "string" },
+        "totalNet": { "type": "number" },
+        "totalCorrect": { "type": "integer" },
+        "totalWrong": { "type": "integer" },
+        "totalBlank": { "type": "integer" },
+        "pdfAttachedName": { "type": "string" },
+        "subjectResults": { "type": "array" },
+        "courseId": { "type": "string" },
+        "classId": { "type": "string" },
+        "managerId": { "type": "string" },
+        "parentIds": { "type": "array" },
+        "teacherIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentId", "studentName", "publisher", "bookletName", "examDate", "examType", "totalNet", "totalCorrect", "totalWrong", "totalBlank", "subjectResults", "parentIds", "teacherIds", "createdAt", "updatedAt"]
+    },
+    "StudentSummary": {
+      "title": "StudentSummary",
+      "description": "Non-PII student academic overview shared with linked parents, assigned teachers, and course manager.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "gradeLevel": { "type": "integer" },
+        "gradeStage": { "type": "string" },
+        "averageNet": { "type": "number" },
+        "lastExamNet": { "type": "number" },
+        "lastExamName": { "type": "string" },
+        "classRank": { "type": "integer" },
+        "courseRank": { "type": "integer" },
+        "generalEvaluation": { "type": "string" },
+        "courseId": { "type": "string" },
+        "classId": { "type": "string" },
+        "managerId": { "type": "string" },
+        "parentIds": { "type": "array" },
+        "teacherIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentId", "displayName", "gradeLevel", "gradeStage", "averageNet", "lastExamNet", "lastExamName", "classRank", "courseRank", "generalEvaluation", "parentIds", "teacherIds", "createdAt", "updatedAt"]
+    },
+    "LinkCode": {
+      "title": "LinkCode",
+      "description": "Direct-get pairing code document mapping QR code to studentId without exposing list scraping.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "gradeLevel": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentId", "studentName", "gradeLevel", "createdAt", "updatedAt"]
+    },
+    "JoinCode": {
+      "title": "JoinCode",
+      "description": "Course/class join code document for student enrollment.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string" },
+        "classId": { "type": "string" },
+        "courseName": { "type": "string" },
+        "className": { "type": "string" },
+        "managerId": { "type": "string" },
+        "gradeLevel": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "classId", "courseName", "className", "managerId", "gradeLevel", "createdAt", "updatedAt"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Course organization managed by an authorized course manager.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "managerId": { "type": "string" },
+        "joinCode": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "managerId", "joinCode", "createdAt", "updatedAt"]
+    },
+    "CourseClass": {
+      "title": "CourseClass",
+      "description": "Class inside a course with assigned teachers and enrolled students.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string" },
+        "managerId": { "type": "string" },
+        "name": { "type": "string" },
+        "gradeLevel": { "type": "integer" },
+        "joinCode": { "type": "string" },
+        "teacherIds": { "type": "array" },
+        "studentIds": { "type": "array" },
+        "studentCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "managerId", "name", "gradeLevel", "joinCode", "teacherIds", "studentIds", "studentCount", "createdAt", "updatedAt"]
+    },
+    "BulkExam": {
+      "title": "BulkExam",
+      "description": "Bulk exam record uploaded by a course manager for a class.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string" },
+        "classId": { "type": "string" },
+        "managerId": { "type": "string" },
+        "teacherIds": { "type": "array" },
+        "publisher": { "type": "string" },
+        "bookletName": { "type": "string" },
+        "examDate": { "type": "string" },
+        "examType": { "type": "string" },
+        "resultsCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "classId", "managerId", "teacherIds", "publisher", "bookletName", "examDate", "examType", "resultsCount", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile with role and grade level."
+    },
+    "/users/{userId}/resourceBooks/{bookId}": {
+      "schema": { "$ref": "#/entities/ResourceBook" },
+      "description": "Student resource books and progress tracking."
+    },
+    "/users/{userId}/privateQuestions/{questionId}": {
+      "schema": { "$ref": "#/entities/PrivateQuestion" },
+      "description": "Strictly private question uploads and Gemini analyses."
+    },
+    "/users/{userId}/practiceQuizzes/{quizId}": {
+      "schema": { "$ref": "#/entities/PracticeQuiz" },
+      "description": "Strictly private personalized practice quizzes."
+    },
+    "/examSummaries/{examId}": {
+      "schema": { "$ref": "#/entities/ExamSummary" },
+      "description": "Role-scoped non-private exam summary records."
+    },
+    "/studentSummaries/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentSummary" },
+      "description": "Role-scoped student performance summary and rankings."
+    },
+    "/linkCodes/{code}": {
+      "schema": { "$ref": "#/entities/LinkCode" },
+      "description": "Direct-lookup parent pairing code."
+    },
+    "/joinCodes/{code}": {
+      "schema": { "$ref": "#/entities/JoinCode" },
+      "description": "Direct-lookup course/class join code."
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/Course" },
+      "description": "Managed course metadata."
+    },
+    "/courses/{courseId}/classes/{classId}": {
+      "schema": { "$ref": "#/entities/CourseClass" },
+      "description": "Classes within a course with denormalized teacher and student lists."
+    },
+    "/courses/{courseId}/bulkExams/{examId}": {
+      "schema": { "$ref": "#/entities/BulkExam" },
+      "description": "Course-uploaded bulk exam headers."
+    }
+  }
+}
