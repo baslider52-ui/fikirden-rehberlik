@@ -1,0 +1,6 @@
+{
+  "name": "Fikirden Rehberlik",
+  "description": "Öğrenci, veli, öğretmen ve kurs yöneticisi için yapay zeka destekli eğitim takip ve rehberlik uygulaması.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
