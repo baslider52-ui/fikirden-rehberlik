@@ -144,16 +144,20 @@ jobs:
           fi
 
       - name: Restore google-services.json (optional secret override)
+        id: check_firebase
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
             echo "Decoding app/google-services.json from GitHub Secret..."
             printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | LC_ALL=C sed '1s/^\xef\xbb\xbf//' | tr -d '\r\n ' | base64 --decode > app/google-services.json
+            echo "has_firebase=true" >> "$GITHUB_OUTPUT"
           elif [ -f "app/google-services.json" ]; then
             echo "Using app/google-services.json from repository."
+            echo "has_firebase=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::app/google-services.json not found. Firebase features may not work in the built APK."
+            echo "has_firebase=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::app/google-services.json bulunamadı. APK derlenecek ancak Google ile giriş ve Firebase için GitHub Secrets'a GOOGLE_SERVICES_JSON_BASE64 ekleyin."
           fi
 
       - name: Check optional release signing secrets
@@ -255,6 +259,7 @@ jobs:
         env:
           VER_TAG: ${{ steps.app_ver.outputs.version_tag }}
           GRADLE_CMD: ${{ steps.gradle_setup.outputs.gradle_cmd }}
+          HAS_FIREBASE: ${{ steps.check_firebase.outputs.has_firebase }}
           HAS_RELEASE: ${{ steps.check_secrets.outputs.has_release }}
           RELEASE_OUTCOME: ${{ steps.publish_release.outcome }}
         run: |
@@ -262,6 +267,11 @@ jobs:
             echo "### APK Derleme Özeti"
             echo "- **Sürüm:** \`${VER_TAG:-belirlenemedi}\`"
             echo "- **Derleyici:** \`${GRADLE_CMD:-çalıştırılmadı}\`"
+            if [ "$HAS_FIREBASE" = "true" ]; then
+              echo "- **Firebase (google-services.json):** Mevcut"
+            else
+              echo "- **Firebase (google-services.json):** Eksik (Google ile giriş/Firebase için \`GOOGLE_SERVICES_JSON_BASE64\` secret ekleyin)"
+            fi
             if ls release-apks/*-debug.apk >/dev/null 2>&1; then
               echo "- **Debug APK:** Hazır (\`FikirdenRehberlik-${VER_TAG}-debug.apk\`) — **Artifacts** veya **Releases** bölümünden indirebilirsiniz"
             else

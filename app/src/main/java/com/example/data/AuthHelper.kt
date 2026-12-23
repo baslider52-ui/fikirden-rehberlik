@@ -9,7 +9,6 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -32,6 +31,19 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
 
 object AuthHelper {
     private const val TAG = "Auth"
+    private const val DEFAULT_WEB_CLIENT_ID_RES = "default_web_client_id"
+
+    private fun resolveWebClientId(context: Context): String? {
+        val resId = context.resources.getIdentifier(
+            DEFAULT_WEB_CLIENT_ID_RES,
+            "string",
+            context.packageName
+        )
+        if (resId == 0) return null
+        return runCatching { context.getString(resId).trim() }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+    }
 
     fun attemptAutoSignIn(
         context: Context,
@@ -48,9 +60,7 @@ object AuthHelper {
             onUnauthenticated()
             return
         }
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
+        val clientId = resolveWebClientId(context) ?: run {
             onUnauthenticated()
             return
         }
@@ -93,10 +103,8 @@ object AuthHelper {
             onAuthError("Activity bağlamı bulunamadığı için Google ile giriş başlatılamadı.")
             return
         }
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
-            onAuthError("Google ile giriş yapılandırması eksik (default_web_client_id bulunamadı).")
+        val clientId = resolveWebClientId(context) ?: run {
+            onAuthError("Google ile giriş yapılandırması eksik (google-services.json dosyası bulunamadı).")
             return
         }
         val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
