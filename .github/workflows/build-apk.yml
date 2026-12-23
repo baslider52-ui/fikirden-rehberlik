@@ -177,28 +177,6 @@ jobs:
       - name: Run unit tests
         run: ${{ steps.gradle_setup.outputs.gradle_cmd }} :app:testDebugUnitTest --stacktrace --no-daemon
 
-      - name: Build Debug APK
-        run: ${{ steps.gradle_setup.outputs.gradle_cmd }} :app:assembleDebug --stacktrace --no-daemon
-
-      - name: Package versioned Debug APK
-        run: |
-          mkdir -p release-apks
-          DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name "*.apk" | head -n 1)
-          if [ -z "$DEBUG_APK" ] || [ ! -s "$DEBUG_APK" ]; then
-            echo "::error::Debug APK dosyası üretilemedi."
-            exit 1
-          fi
-          cp "$DEBUG_APK" "release-apks/FikirdenRehberlik-${{ steps.app_ver.outputs.version_tag }}-debug.apk"
-          ls -lh release-apks/
-
-      - name: Upload Debug APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: fikirden-rehberlik-${{ steps.app_ver.outputs.version_tag }}-debug-apk
-          path: release-apks/FikirdenRehberlik-${{ steps.app_ver.outputs.version_tag }}-debug.apk
-          retention-days: 30
-          if-no-files-found: error
-
       - name: Decode release keystore
         if: steps.check_secrets.outputs.has_release == 'true'
         env:
@@ -218,26 +196,64 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ${{ steps.gradle_setup.outputs.gradle_cmd }} :app:assembleRelease --stacktrace --no-daemon
 
-      - name: Package versioned Release APK
-        if: steps.check_secrets.outputs.has_release == 'true'
+      - name: Build Debug APK (fallback when release secrets are absent)
+        if: steps.check_secrets.outputs.has_release != 'true'
+        run: ${{ steps.gradle_setup.outputs.gradle_cmd }} :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Package single versioned APK
+        id: package_apk
+        env:
+          HAS_RELEASE: ${{ steps.check_secrets.outputs.has_release }}
+          VER_TAG: ${{ steps.app_ver.outputs.version_tag }}
         run: |
+          rm -rf release-apks
           mkdir -p release-apks
-          REL_APK=$(find app/build/outputs/apk/release -maxdepth 1 -name "*.apk" | head -n 1)
-          if [ -z "$REL_APK" ] || [ ! -s "$REL_APK" ]; then
-            echo "::error::Release APK dosyası üretilemedi."
+          APK_NAME="fikirden-rehberlik-${VER_TAG}.apk"
+
+          if [ "$HAS_RELEASE" = "true" ]; then
+            SOURCE_APK=$(find app/build/outputs/apk/release -maxdepth 1 -name "*.apk" | head -n 1)
+            APK_VARIANT="release"
+          else
+            SOURCE_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name "*.apk" | head -n 1)
+            APK_VARIANT="debug"
+          fi
+
+          if [ -z "$SOURCE_APK" ] || [ ! -s "$SOURCE_APK" ]; then
+            echo "::error::APK dosyası üretilemedi (${APK_VARIANT})."
             exit 1
           fi
-          cp "$REL_APK" "release-apks/FikirdenRehberlik-${{ steps.app_ver.outputs.version_tag }}-release.apk"
+
+          cp "$SOURCE_APK" "release-apks/${APK_NAME}"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_variant=${APK_VARIANT}" >> "$GITHUB_OUTPUT"
           ls -lh release-apks/
 
-      - name: Upload Release APK
-        if: steps.check_secrets.outputs.has_release == 'true'
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: fikirden-rehberlik-${{ steps.app_ver.outputs.version_tag }}-release-apk
-          path: release-apks/FikirdenRehberlik-${{ steps.app_ver.outputs.version_tag }}-release.apk
+          name: fikirden-rehberlik-${{ steps.app_ver.outputs.version_tag }}
+          path: release-apks/${{ steps.package_apk.outputs.apk_name }}
           retention-days: 30
           if-no-files-found: error
+
+      - name: Remove old APK assets from existing GitHub Release
+        if: |
+          github.event_name != 'pull_request' &&
+          (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release != false))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER_TAG: ${{ steps.app_ver.outputs.version_tag }}
+          APK_NAME: ${{ steps.package_apk.outputs.apk_name }}
+        run: |
+          EXISTING_ASSETS=$(gh release view "$VER_TAG" --json assets --jq '.assets[].name' 2>/dev/null || true)
+          if [ -n "$EXISTING_ASSETS" ]; then
+            while IFS= read -r ASSET_NAME; do
+              if [ -n "$ASSET_NAME" ] && [ "$ASSET_NAME" != "$APK_NAME" ] && printf '%s' "$ASSET_NAME" | grep -qiE '\.apk$'; then
+                echo "Removing old release APK asset: $ASSET_NAME"
+                gh release delete-asset "$VER_TAG" "$ASSET_NAME" --yes || true
+              fi
+            done <<< "$EXISTING_ASSETS"
+          fi
 
       - name: Publish GitHub Release
         id: publish_release
@@ -252,7 +268,7 @@ jobs:
           generate_release_notes: true
           make_latest: "true"
           fail_on_unmatched_files: false
-          files: release-apks/*.apk
+          files: release-apks/${{ steps.package_apk.outputs.apk_name }}
 
       - name: Write build summary
         if: always()
@@ -261,6 +277,8 @@ jobs:
           GRADLE_CMD: ${{ steps.gradle_setup.outputs.gradle_cmd }}
           HAS_FIREBASE: ${{ steps.check_firebase.outputs.has_firebase }}
           HAS_RELEASE: ${{ steps.check_secrets.outputs.has_release }}
+          APK_NAME: ${{ steps.package_apk.outputs.apk_name }}
+          APK_VARIANT: ${{ steps.package_apk.outputs.apk_variant }}
           RELEASE_OUTCOME: ${{ steps.publish_release.outcome }}
         run: |
           {
@@ -272,22 +290,17 @@ jobs:
             else
               echo "- **Firebase (google-services.json):** Eksik (Google ile giriş/Firebase için \`GOOGLE_SERVICES_JSON_BASE64\` secret ekleyin)"
             fi
-            if ls release-apks/*-debug.apk >/dev/null 2>&1; then
-              echo "- **Debug APK:** Hazır (\`FikirdenRehberlik-${VER_TAG}-debug.apk\`) — **Artifacts** veya **Releases** bölümünden indirebilirsiniz"
-            else
-              echo "- **Debug APK:** Oluşturulamadı (kırmızı adımın içine girip hata satırına bakın)"
-            fi
-            if [ "$HAS_RELEASE" = "true" ]; then
-              if ls release-apks/*-release.apk >/dev/null 2>&1; then
-                echo "- **Release APK:** Hazır (\`FikirdenRehberlik-${VER_TAG}-release.apk\`)"
+            if [ -n "$APK_NAME" ] && [ -s "release-apks/${APK_NAME}" ]; then
+              if [ "$APK_VARIANT" = "release" ]; then
+                echo "- **APK:** Hazır (\`${APK_NAME}\`, imzalı sürüm)"
               else
-                echo "- **Release APK:** Oluşturulamadı (keystore/şifre secret değerlerini ve **Build Release APK** loglarını kontrol edin)"
+                echo "- **APK:** Hazır (\`${APK_NAME}\`, release secret eksik olduğu için test imzasıyla üretildi)"
               fi
             else
-              echo "- **Release APK:** Release secret bilgileri girilmediği için atlandı"
+              echo "- **APK:** Oluşturulamadı (kırmızı adımın içine girip hata satırına bakın)"
             fi
             if [ "$RELEASE_OUTCOME" = "success" ]; then
-              echo "- **GitHub Sürümü (Release):** \`${VER_TAG}\` sürümü **Releases** sekmesinde yayınlandı"
+              echo "- **GitHub Sürümü (Release):** \`${VER_TAG}\` sürümü tek APK (\`${APK_NAME}\`) ile **Releases** sekmesinde yayınlandı"
             elif [ "$RELEASE_OUTCOME" = "skipped" ]; then
               echo "- **GitHub Sürümü (Release):** Atlandı"
             else
