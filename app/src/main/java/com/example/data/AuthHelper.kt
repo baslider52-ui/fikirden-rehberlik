@@ -14,6 +14,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
@@ -45,6 +46,9 @@ object AuthHelper {
             ?.takeIf { it.isNotBlank() }
     }
 
+    fun isFirebaseInitialized(context: Context): Boolean =
+        runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
+
     fun attemptAutoSignIn(
         context: Context,
         credentialManager: CredentialManager,
@@ -52,7 +56,12 @@ object AuthHelper {
         onAuthSuccess: () -> Unit,
         onUnauthenticated: () -> Unit
     ) {
-        if (Firebase.auth.currentUser != null) {
+        if (!isFirebaseInitialized(context)) {
+            onUnauthenticated()
+            return
+        }
+        val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+        if (currentUser != null) {
             onAuthSuccess()
             return
         }
@@ -99,6 +108,10 @@ object AuthHelper {
         onAuthError: (String) -> Unit,
         onAuthCancelled: () -> Unit = {}
     ) {
+        if (!isFirebaseInitialized(context)) {
+            onAuthError("Firebase yapılandırması eksik (google-services.json bulunamadı). GitHub Secrets'a GOOGLE_SERVICES_JSON_BASE64 ekleyip yeni APK oluşturun.")
+            return
+        }
         val activity = context.findActivity() ?: run {
             onAuthError("Activity bağlamı bulunamadığı için Google ile giriş başlatılamadı.")
             return
@@ -146,7 +159,7 @@ object AuthHelper {
                 } catch (e: Exception) {
                     Log.w(TAG, "Credential state temizlenemedi: ${e.message}")
                 } finally {
-                    Firebase.auth.signOut()
+                    runCatching { Firebase.auth.signOut() }
                     onComplete()
                 }
             }

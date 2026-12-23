@@ -60,11 +60,14 @@ import com.example.ui.theme.PureWhite
 
 @Composable
 fun AuthScreen(
-    onGoogleAuthSuccess: () -> Unit
+    onGoogleAuthSuccess: () -> Unit,
+    configurationWarning: String? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
 
     var isSigningIn by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
@@ -154,11 +157,20 @@ fun AuthScreen(
 
                         Button(
                             onClick = {
+                                if (!configurationWarning.isNullOrBlank()) {
+                                    authError = configurationWarning
+                                    return@Button
+                                }
+                                val cm = credentialManager
+                                if (cm == null) {
+                                    authError = "Bu cihazda Google Kimlik Yöneticisi kullanılamıyor."
+                                    return@Button
+                                }
                                 authError = null
                                 isSigningIn = true
                                 AuthHelper.signInWithGoogle(
                                     context = context,
-                                    credentialManager = credentialManager,
+                                    credentialManager = cm,
                                     scope = scope,
                                     onAuthSuccess = {
                                         isSigningIn = false
@@ -207,14 +219,15 @@ fun AuthScreen(
                             }
                         }
 
-                        if (!authError.isNullOrBlank()) {
+                        val visibleNotice = authError ?: configurationWarning
+                        if (!visibleNotice.isNullOrBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.errorContainer,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = authError.orEmpty(),
+                                    text = visibleNotice,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     modifier = Modifier.padding(12.dp)

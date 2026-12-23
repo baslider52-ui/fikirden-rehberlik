@@ -75,6 +75,7 @@ import com.example.ui.screens.StudentQuestionsScreen
 import com.example.ui.screens.StudentResourcesScreen
 import com.example.ui.screens.TeacherScreen
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -88,23 +89,35 @@ private data class NavTabItem(
 
 @Composable
 fun FikirdenApp() {
-    val auth = remember { Firebase.auth }
-    var currentUser by remember { mutableStateOf(auth.currentUser) }
-
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
-    DisposableEffect(auth) {
-        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-            currentUser = firebaseAuth.currentUser
-        }
-        auth.addAuthStateListener(listener)
-        onDispose { auth.removeAuthStateListener(listener) }
+    val auth = remember(context) {
+        runCatching {
+            if (FirebaseApp.getApps(context).isEmpty()) {
+                FirebaseApp.initializeApp(context)
+            }
+            if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth else null
+        }.getOrNull()
+    }
+    var currentUser by remember(auth) { mutableStateOf(auth?.currentUser) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
     }
 
-    LaunchedEffect(Unit) {
-        if (currentUser == null) {
+    DisposableEffect(auth) {
+        if (auth == null) {
+            onDispose { }
+        } else {
+            val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+                currentUser = firebaseAuth.currentUser
+            }
+            auth.addAuthStateListener(listener)
+            onDispose { auth.removeAuthStateListener(listener) }
+        }
+    }
+
+    LaunchedEffect(auth, credentialManager) {
+        if (auth != null && credentialManager != null && currentUser == null) {
             AuthHelper.attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
@@ -139,7 +152,13 @@ fun FikirdenApp() {
             AuthenticatedShell(
                 viewModel = vm,
                 onSignOut = {
-                    AuthHelper.signOut(credentialManager, scope) {
+                    val cm = credentialManager
+                    if (cm != null) {
+                        AuthHelper.signOut(cm, scope) {
+                            currentUser = null
+                        }
+                    } else {
+                        runCatching { auth?.signOut() }
                         currentUser = null
                     }
                 }
@@ -147,7 +166,12 @@ fun FikirdenApp() {
         }
     } else {
         AuthScreen(
-            onGoogleAuthSuccess = { currentUser = auth.currentUser }
+            onGoogleAuthSuccess = { currentUser = auth?.currentUser },
+            configurationWarning = if (auth == null) {
+                "Bu APK dosyasında Firebase yapılandırması (google-services.json) eksik olduğu için Google ile giriş devre dışı. GitHub Secrets bölümüne GOOGLE_SERVICES_JSON_BASE64 ekleyip yeni APK oluşturun."
+            } else {
+                null
+            }
         )
     }
 }
