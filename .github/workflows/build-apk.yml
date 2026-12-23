@@ -23,22 +23,24 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Make gradlew executable
-        run: chmod +x gradlew
+        run: |
+          sed -i 's/\r$//' gradlew
+          chmod +x gradlew
 
       - name: Restore debug keystore
         env:
@@ -46,10 +48,10 @@ jobs:
         run: |
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             echo "Decoding debug.keystore from GitHub Secret..."
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > debug.keystore
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | LC_ALL=C sed '1s/^\xef\xbb\xbf//' | tr -d '\r\n ' | base64 --decode > debug.keystore
           elif [ -f debug.keystore.base64 ]; then
             echo "Decoding debug.keystore from debug.keystore.base64..."
-            tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
+            LC_ALL=C sed '1s/^\xef\xbb\xbf//' debug.keystore.base64 | tr -d '\r\n ' | base64 --decode > debug.keystore
           else
             echo "::warning::debug.keystore not found. Generating temporary debug key (Google Sign-In SHA-1 may not match)."
             keytool -genkeypair -v \
@@ -69,7 +71,7 @@ jobs:
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
             echo "Decoding app/google-services.json from GitHub Secret..."
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 --decode > app/google-services.json
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | LC_ALL=C sed '1s/^\xef\xbb\xbf//' | tr -d '\r\n ' | base64 --decode > app/google-services.json
           elif [ -f app/google-services.json ]; then
             echo "Using app/google-services.json from repository."
           else
@@ -91,24 +93,29 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --stacktrace --no-daemon
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: ./gradlew :app:assembleDebug --stacktrace --no-daemon
 
       - name: Upload Debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fikirden-rehberlik-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 30
+          if-no-files-found: error
 
       - name: Decode release keystore
         if: steps.check_secrets.outputs.has_release == 'true'
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         run: |
-          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > my-upload-key.jks
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | LC_ALL=C sed '1s/^\xef\xbb\xbf//' | tr -d '\r\n ' | base64 --decode > my-upload-key.jks
+          if [ ! -s my-upload-key.jks ]; then
+            echo "::error::Decoded my-upload-key.jks is empty. Check RELEASE_KEYSTORE_BASE64 secret."
+            exit 1
+          fi
 
       - name: Build Release APK
         if: steps.check_secrets.outputs.has_release == 'true'
@@ -116,22 +123,46 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --stacktrace
+        run: ./gradlew :app:assembleRelease --stacktrace --no-daemon
 
       - name: Upload Release APK
         if: steps.check_secrets.outputs.has_release == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fikirden-rehberlik-release-apk
           path: app/build/outputs/apk/release/*.apk
           retention-days: 30
+          if-no-files-found: error
+
+      - name: Write build summary
+        if: always()
+        env:
+          HAS_RELEASE: ${{ steps.check_secrets.outputs.has_release }}
+        run: |
+          {
+            echo "### APK Derleme Özeti"
+            if ls app/build/outputs/apk/debug/*.apk >/dev/null 2>&1; then
+              echo "- **Debug APK:** Hazır (üstteki **Artifacts** bölümünden indirebilirsiniz)"
+            else
+              echo "- **Debug APK:** Oluşturulamadı (hata için **Build Debug APK** adımına bakın)"
+            fi
+            if [ "$HAS_RELEASE" = "true" ]; then
+              if ls app/build/outputs/apk/release/*.apk >/dev/null 2>&1; then
+                echo "- **Release APK:** Hazır (**Artifacts** bölümünden indirebilirsiniz)"
+              else
+                echo "- **Release APK:** Oluşturulamadı (keystore/şifre secret değerlerini ve **Build Release APK** loglarını kontrol edin)"
+              fi
+            else
+              echo "- **Release APK:** Release secret bilgileri girilmediği için atlandı"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish GitHub Release on version tag
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
+          fail_on_unmatched_files: false
           files: |
             app/build/outputs/apk/release/*.apk
             app/build/outputs/apk/debug/*.apk
-
