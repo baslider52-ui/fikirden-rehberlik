@@ -9,6 +9,8 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -135,6 +137,12 @@ object AuthHelper {
                 } else {
                     onAuthError("Beklenmeyen kimlik bilgisi türü alındı.")
                 }
+            } catch (e: NoCredentialException) {
+                Log.w(TAG, "Uygun Google hesabı veya SHA-1 eşleşmesi bulunamadı", e)
+                onAuthError("Bu cihazda uygun Google hesabı bulunamadı veya APK SHA-1 parmak izi Firebase Console'a eklenmemiş.")
+            } catch (e: GetCredentialProviderConfigurationException) {
+                Log.w(TAG, "Google Play Hizmetleri yapılandırması eksik", e)
+                onAuthError("Cihazda Google Play Hizmetleri eksik veya güncel değil.")
             } catch (e: GetCredentialCancellationException) {
                 Log.w(TAG, "Google ile giriş iptal edildi veya kapatıldı: ${e.message}", e)
                 onAuthCancelled()
@@ -142,7 +150,16 @@ object AuthHelper {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Google ile giriş başarısız", e)
-                onAuthError(e.localizedMessage ?: "Google ile giriş başarısız oldu.")
+                val msg = e.localizedMessage.orEmpty()
+                val friendly = when {
+                    "DEVELOPER_ERROR" in msg || msg.startsWith("10:") ->
+                        "Google giriş yapılandırması eşleşmedi (SHA-1 parmak izini Firebase Console'a ekleyip google-services.json dosyasını güncelleyin)."
+                    "network" in msg.lowercase() ->
+                        "İnternet bağlantısı kurulamadı. Lütfen bağlantınızı kontrol edin."
+                    msg.isNotBlank() -> msg
+                    else -> "Google ile giriş başarısız oldu."
+                }
+                onAuthError(friendly)
             }
         }
     }

@@ -66,7 +66,10 @@ object AppUpdateManager {
         val defaultRepo = runCatching {
             context.applicationContext.getString(R.string.github_releases_repo).trim()
         }.getOrDefault("")
-        return if (isValidRepo(defaultRepo)) defaultRepo else ""
+        if (isValidRepo(defaultRepo)) return defaultRepo
+
+        val buildRepo = BuildConfig.GITHUB_RELEASES_REPO.trim()
+        return if (isValidRepo(buildRepo)) buildRepo else ""
     }
 
     suspend fun saveConfiguredRepo(context: Context, rawRepo: String): Result<String> {

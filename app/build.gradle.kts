@@ -19,6 +19,12 @@ android {
     versionCode = 1
     versionName = "1.0.0"
 
+    val githubReleasesRepo = (project.findProperty("githubReleasesRepo") as? String)
+      ?.trim()
+      ?.replace(Regex("[^A-Za-z0-9_./-]"), "")
+      .orEmpty()
+    buildConfigField("String", "GITHUB_RELEASES_REPO", "\"$githubReleasesRepo\"")
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 

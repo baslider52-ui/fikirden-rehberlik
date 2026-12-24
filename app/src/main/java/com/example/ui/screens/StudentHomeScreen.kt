@@ -630,7 +630,11 @@ fun StudentHomeScreen(
                                 MetricStatCard(
                                     title = "Sınıf Sıralaması",
                                     value = if (me != null) "#${me.classRank}" else "-",
-                                    subtitle = if (state.rankings.isEmpty()) "Veri bekleniyor" else "${state.rankings.size} öğrenci içinde",
+                                    subtitle = when {
+                                        state.rankings.isEmpty() -> "Veri bekleniyor"
+                                        state.rankings.size == 1 -> "Kendi sıralamanız"
+                                        else -> "${state.rankings.size} öğrenci içinde"
+                                    },
                                     icon = Icons.Outlined.EmojiEvents,
                                     accentColor = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.weight(1f)

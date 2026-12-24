@@ -96,13 +96,17 @@ class FikirdenViewModel(
     private var booksJob: Job? = null
     private var examsJob: Job? = null
     private var questionsJob: Job? = null
+    private var ownSummaryJob: Job? = null
     private var linkedJob: Job? = null
     private var teacherJob: Job? = null
+    private var teacherExamsJob: Job? = null
     private var courseJob: Job? = null
+    private var managerStudentsJob: Job? = null
     private var classesJob: Job? = null
     private var bulkExamsJob: Job? = null
     private var lastObservedRole: UserRole? = null
     private var lastObservedCourseId: String? = null
+    private var cachedTeacherExams: List<ExamSummary> = emptyList()
 
     init {
         startAuthenticatedObservers()
@@ -146,12 +150,16 @@ class FikirdenViewModel(
         booksJob?.cancel()
         examsJob?.cancel()
         questionsJob?.cancel()
+        ownSummaryJob?.cancel()
         linkedJob?.cancel()
         teacherJob?.cancel()
+        teacherExamsJob?.cancel()
         courseJob?.cancel()
+        managerStudentsJob?.cancel()
         classesJob?.cancel()
         bulkExamsJob?.cancel()
         lastObservedCourseId = null
+        cachedTeacherExams = emptyList()
 
         when (profile.parsedRole) {
             UserRole.STUDENT -> {
@@ -169,6 +177,28 @@ class FikirdenViewModel(
                     repository.observePrivateQuestions(currentUserId)
                         .catch { handleStreamFailure("Sorular yüklenemedi", it) }
                         .collect { qs -> _uiState.update { it.copy(privateQuestions = qs) } }
+                }
+                ownSummaryJob = viewModelScope.launch {
+                    repository.observeOwnStudentSummary(currentUserId)
+                        .catch { /* Non-fatal if summary not created yet */ }
+                        .collect { summary ->
+                            val ownRanking = if (summary != null && (summary.classRank > 0 || summary.courseRank > 0)) {
+                                listOf(
+                                    RankedStudent(
+                                        studentId = summary.studentId,
+                                        name = summary.displayName,
+                                        className = _uiState.value.profile?.className.orEmpty(),
+                                        averageNet = summary.averageNet,
+                                        lastNet = summary.lastExamNet,
+                                        classRank = summary.classRank,
+                                        courseRank = summary.courseRank
+                                    )
+                                )
+                            } else {
+                                emptyList()
+                            }
+                            _uiState.update { it.copy(rankings = ownRanking) }
+                        }
                 }
             }
             UserRole.PARENT -> {
@@ -192,11 +222,29 @@ class FikirdenViewModel(
                     repository.observeAssignedStudentsForTeacher(currentUserId)
                         .catch { handleStreamFailure("Öğrenci listesi yüklenemedi", it) }
                         .collect { students ->
+                            val nextSelected = _uiState.value.selectedTeacherStudentId
+                                ?.takeIf { id -> students.any { it.studentId == id } }
+                                ?: students.firstOrNull()?.studentId
                             _uiState.update { s ->
                                 s.copy(
                                     assignedStudents = students,
-                                    selectedTeacherStudentId = s.selectedTeacherStudentId?.takeIf { id -> students.any { it.studentId == id } }
-                                        ?: students.firstOrNull()?.studentId
+                                    selectedTeacherStudentId = nextSelected,
+                                    topicInsights = computeTopicInsights(nextSelected, cachedTeacherExams)
+                                )
+                            }
+                        }
+                }
+                teacherExamsJob = viewModelScope.launch {
+                    repository.observeExamsForTeacher(currentUserId)
+                        .catch { handleStreamFailure("Öğrenci deneme analizleri yüklenemedi", it) }
+                        .collect { exams ->
+                            cachedTeacherExams = exams
+                            _uiState.update { s ->
+                                s.copy(
+                                    topicInsights = computeTopicInsights(
+                                        s.selectedTeacherStudent?.studentId,
+                                        cachedTeacherExams
+                                    )
                                 )
                             }
                         }
@@ -215,8 +263,82 @@ class FikirdenViewModel(
                             }
                         }
                 }
+                managerStudentsJob = viewModelScope.launch {
+                    repository.observeStudentsForManager(currentUserId)
+                        .catch { handleStreamFailure("Kurs öğrencileri yüklenemedi", it) }
+                        .collect { students ->
+                            _uiState.update { s ->
+                                s.copy(
+                                    assignedStudents = students,
+                                    rankings = computeManagerRankings(students, s.courseClasses)
+                                )
+                            }
+                        }
+                }
             }
         }
+    }
+
+    private fun computeTopicInsights(studentId: String?, allExams: List<ExamSummary>): List<TopicInsight> {
+        if (studentId.isNullOrBlank()) return emptyList()
+        val studentSubjects = allExams
+            .filter { it.studentId == studentId }
+            .flatMap { it.subjectResults }
+        if (studentSubjects.isEmpty()) return emptyList()
+
+        return studentSubjects
+            .groupBy { it.subject.ifBlank { "Genel" } }
+            .map { (subject, rows) ->
+                val totalCorrect = rows.sumOf { it.correct }
+                val totalWrong = rows.sumOf { it.wrong }
+                val totalBlank = rows.sumOf { it.blank }
+                val totalQuestions = totalCorrect + totalWrong + totalBlank
+                val mastery = if (totalQuestions > 0) {
+                    ((totalCorrect.toDouble() / totalQuestions.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+                } else {
+                    0
+                }
+                val dominant = when {
+                    totalWrong == 0 && totalBlank == 0 -> "Hatasız"
+                    totalWrong >= totalBlank * 2 -> "Bilgi / İşlem Hatası"
+                    totalBlank > totalWrong -> "Zaman / Boş Bırakma"
+                    else -> "Karma Eksik"
+                }
+                TopicInsight(
+                    subject = subject,
+                    topic = "${rows.size} deneme özeti",
+                    errorCount = totalWrong + totalBlank,
+                    dominantErrorType = dominant,
+                    masteryPercent = mastery
+                )
+            }
+            .sortedBy { it.masteryPercent }
+    }
+
+    private fun computeManagerRankings(
+        students: List<StudentSummary>,
+        classes: List<CourseClass>
+    ): List<RankedStudent> {
+        if (students.isEmpty()) return emptyList()
+        val classNames = classes.associate { it.id to it.name }
+        val classRanks = students.groupBy { it.classId }
+            .flatMap { (_, list) ->
+                list.sortedByDescending { it.averageNet }
+                    .mapIndexed { idx, s -> s.studentId to (idx + 1) }
+            }.toMap()
+        return students
+            .sortedByDescending { it.averageNet }
+            .mapIndexed { idx, s ->
+                RankedStudent(
+                    studentId = s.studentId,
+                    name = s.displayName,
+                    className = classNames[s.classId].orEmpty().ifBlank { "${s.gradeLevel}. Sınıf" },
+                    averageNet = s.averageNet,
+                    lastNet = s.lastExamNet,
+                    classRank = classRanks[s.studentId] ?: (idx + 1),
+                    courseRank = idx + 1
+                )
+            }
     }
 
     private fun sortExamsChronologically(exams: List<ExamSummary>): List<ExamSummary> {
@@ -235,7 +357,14 @@ class FikirdenViewModel(
         classesJob = viewModelScope.launch {
             repository.observeCourseClasses(courseId, currentUserId)
                 .catch { handleStreamFailure("Sınıflar yüklenemedi", it) }
-                .collect { classes -> _uiState.update { it.copy(courseClasses = classes) } }
+                .collect { classes ->
+                    _uiState.update { s ->
+                        s.copy(
+                            courseClasses = classes,
+                            rankings = computeManagerRankings(s.assignedStudents, classes)
+                        )
+                    }
+                }
         }
         bulkExamsJob?.cancel()
         bulkExamsJob = viewModelScope.launch {
@@ -586,7 +715,12 @@ class FikirdenViewModel(
 
     // --- Teacher Functions ---
     fun selectTeacherStudent(studentId: String) {
-        _uiState.update { it.copy(selectedTeacherStudentId = studentId) }
+        _uiState.update {
+            it.copy(
+                selectedTeacherStudentId = studentId,
+                topicInsights = computeTopicInsights(studentId, cachedTeacherExams)
+            )
+        }
     }
 
     // --- Course Manager Functions ---
@@ -654,7 +788,7 @@ class FikirdenViewModel(
         val cls = _uiState.value.courseClasses.firstOrNull { it.id == classId } ?: return
         val updated = if (teacherId in cls.teacherIds) cls.teacherIds - teacherId else cls.teacherIds + teacherId
         viewModelScope.launch {
-            repository.updateClassTeachers(course.id, classId, updated)
+            repository.updateClassTeachers(course.id, classId, updated, cls.studentIds)
                 .onSuccess { _uiState.update { it.copy(snackMessage = "Öğretmen ataması güncellendi.") } }
                 .onFailure { e -> _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Atama güncellenemedi.") } }
         }
@@ -680,6 +814,8 @@ class FikirdenViewModel(
         studentNets: Map<String, Double>
     ) {
         val cls = _uiState.value.courseClasses.firstOrNull { it.id == classId } ?: return
+        val allStudents = _uiState.value.assignedStudents
+        val studentsById = allStudents.associateBy { it.studentId }
         viewModelScope.launch {
             repository.uploadBulkExamRecord(
                 cls = cls,
@@ -689,8 +825,24 @@ class FikirdenViewModel(
                 examType = examType,
                 resultsCount = studentNets.size
             ).onSuccess {
+                val applied = repository.applyBulkExamToStudents(
+                    cls = cls,
+                    publisher = publisher,
+                    bookletName = bookletName,
+                    examDate = examDate,
+                    examType = examType,
+                    studentNets = studentNets,
+                    studentsById = studentsById,
+                    allCourseStudents = allStudents
+                ).getOrDefault(0)
                 _uiState.update {
-                    it.copy(snackMessage = "Toplu deneme kaydedildi (${studentNets.size} öğrenci).")
+                    it.copy(
+                        snackMessage = if (applied > 0) {
+                            "Toplu deneme kaydedildi ve $applied öğrencinin ortalaması güncellendi."
+                        } else {
+                            "Toplu deneme kaydedildi (${studentNets.size} öğrenci)."
+                        }
+                    )
                 }
             }.onFailure { e ->
                 _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Toplu deneme kaydedilemedi.") }

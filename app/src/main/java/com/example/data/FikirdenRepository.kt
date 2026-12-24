@@ -447,10 +447,15 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
             val managerId = snap.getString("managerId") ?: ""
 
             val classRef = db.collection("courses").document(courseId).collection("classes").document(classId)
+            var classTeacherIds: List<String> = emptyList()
             db.runTransaction { tx ->
                 val classSnap = tx.get(classRef)
                 val currentIds = (classSnap.get("studentIds") as? List<*>)
                     ?.filterIsInstance<String>()
+                    ?: emptyList()
+                classTeacherIds = (classSnap.get("teacherIds") as? List<*>)
+                    ?.filterIsInstance<String>()
+                    ?.take(20)
                     ?: emptyList()
                 val updatedIds = if (studentUid in currentIds) currentIds else currentIds + studentUid
                 tx.update(
@@ -478,6 +483,7 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                     "courseId" to courseId,
                     "classId" to classId,
                     "managerId" to managerId,
+                    "teacherIds" to classTeacherIds,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -694,17 +700,29 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
     suspend fun updateClassTeachers(
         courseId: String,
         classId: String,
-        teacherIds: List<String>
+        teacherIds: List<String>,
+        studentIds: List<String> = emptyList()
     ): Result<Unit> {
         val path = "courses/$courseId/classes/$classId"
         return try {
             requireUserId()
+            val boundedTeachers = teacherIds.take(20)
             db.collection("courses").document(courseId).collection("classes").document(classId).update(
                 mapOf(
-                    "teacherIds" to teacherIds.take(20),
+                    "teacherIds" to boundedTeachers,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            studentIds.take(200).forEach { stuId ->
+                runCatching {
+                    db.collection("studentSummaries").document(stuId).update(
+                        mapOf(
+                            "teacherIds" to boundedTeachers,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -831,5 +849,147 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                 .map { snap -> snap.toObjects(BulkExam::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .handleStreamError(OperationType.LIST, path, managerUid)
         )
+    }
+
+    fun observeOwnStudentSummary(studentId: String): Flow<StudentSummary?> = flow {
+        val path = "studentSummaries/$studentId"
+        emitAll(
+            db.collection("studentSummaries").document(studentId)
+                .snapshots()
+                .map { snap -> snap.toObject(StudentSummary::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .handleStreamError(OperationType.GET, path, studentId)
+        )
+    }
+
+    fun observeStudentsForManager(managerUid: String): Flow<List<StudentSummary>> = flow {
+        val path = "studentSummaries"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("managerId", managerUid)
+                .snapshots()
+                .map { snap -> snap.toObjects(StudentSummary::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .handleStreamError(OperationType.LIST, path, managerUid)
+        )
+    }
+
+    fun observeExamsForTeacher(teacherUid: String): Flow<List<ExamSummary>> = flow {
+        val path = "examSummaries"
+        emitAll(
+            db.collection(path)
+                .whereArrayContains("teacherIds", teacherUid)
+                .snapshots()
+                .map { snap -> snap.toObjects(ExamSummary::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .handleStreamError(OperationType.LIST, path, teacherUid)
+        )
+    }
+
+    suspend fun applyBulkExamToStudents(
+        cls: CourseClass,
+        publisher: String,
+        bookletName: String,
+        examDate: String,
+        examType: String,
+        studentNets: Map<String, Double>,
+        studentsById: Map<String, StudentSummary>,
+        allCourseStudents: List<StudentSummary>
+    ): Result<Int> {
+        val path = "examSummaries"
+        return try {
+            val uid = requireUserId()
+            val safePublisher = publisher.trim().take(100)
+            val safeBooklet = bookletName.trim().take(120)
+            val safeDate = examDate.trim().take(30)
+            val safeType = examType.trim().take(40)
+            val examLabel = "$safePublisher · $safeBooklet".take(120)
+
+            var appliedCount = 0
+            val updatedAverageByStudent = mutableMapOf<String, Double>()
+
+            val existingManagerExams = runCatching {
+                db.collection(path)
+                    .whereEqualTo("managerId", uid)
+                    .get()
+                    .await()
+                    .toObjects(ExamSummary::class.java)
+            }.getOrDefault(emptyList())
+                .groupBy { it.studentId }
+
+            studentNets.forEach { (stuId, net) ->
+                val summary = studentsById[stuId] ?: return@forEach
+                val roundedNet = kotlin.math.round(net * 100.0) / 100.0
+                val payload = mapOf(
+                    "studentId" to stuId,
+                    "studentName" to summary.displayName.ifBlank { "Öğrenci" }.take(100),
+                    "publisher" to safePublisher,
+                    "bookletName" to safeBooklet,
+                    "examDate" to safeDate,
+                    "examType" to safeType,
+                    "totalNet" to roundedNet,
+                    "totalCorrect" to 0,
+                    "totalWrong" to 0,
+                    "totalBlank" to 0,
+                    "subjectResults" to emptyList<Map<String, Any>>(),
+                    "courseId" to cls.courseId,
+                    "classId" to cls.id,
+                    "managerId" to uid,
+                    "parentIds" to summary.parentIds.take(10),
+                    "teacherIds" to cls.teacherIds.take(20),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                runCatching {
+                    db.collection(path).document().set(payload).await()
+                    val allNets = existingManagerExams[stuId].orEmpty().map { it.totalNet } + roundedNet
+                    val newAvg = kotlin.math.round(allNets.average() * 100.0) / 100.0
+                    updatedAverageByStudent[stuId] = newAvg
+                    db.collection("studentSummaries").document(stuId).update(
+                        mapOf(
+                            "lastExamNet" to roundedNet,
+                            "lastExamName" to examLabel,
+                            "averageNet" to newAvg,
+                            "generalEvaluation" to "Son deneme: ${Curriculum.formatNet(roundedNet)} net • Kurum ortalaması: ${Curriculum.formatNet(newAvg)} net.".take(800),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                    appliedCount++
+                }
+            }
+
+            if (updatedAverageByStudent.isNotEmpty()) {
+                val merged = allCourseStudents.map { stu ->
+                    val newAvg = updatedAverageByStudent[stu.studentId]
+                    if (newAvg != null) stu.copy(averageNet = newAvg) else stu
+                }
+                val courseSorted = merged.sortedByDescending { it.averageNet }
+                val courseRankMap = courseSorted.mapIndexed { idx, s -> s.studentId to (idx + 1) }.toMap()
+                val classRankMap = merged.groupBy { it.classId }
+                    .flatMap { (_, list) ->
+                        list.sortedByDescending { it.averageNet }
+                            .mapIndexed { idx, s -> s.studentId to (idx + 1) }
+                    }.toMap()
+                merged.forEach { stu ->
+                    val cRank = courseRankMap[stu.studentId] ?: 0
+                    val clsRank = classRankMap[stu.studentId] ?: 0
+                    if (cRank > 0 || clsRank > 0) {
+                        runCatching {
+                            db.collection("studentSummaries").document(stu.studentId).update(
+                                mapOf(
+                                    "classRank" to clsRank,
+                                    "courseRank" to cRank,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    }
+                }
+            }
+
+            Result.success(appliedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
     }
 }
