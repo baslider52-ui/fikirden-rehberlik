@@ -16,8 +16,17 @@ android {
     applicationId = "com.aistudio.fikirdenrehberlik.gkzbtx"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0.0"
+    val overrideVersionName = (project.findProperty("appVersionName") as? String)
+      ?.trim()
+      ?.removePrefix("v")
+      ?.takeIf { it.matches(Regex("^[1-9]\\d*\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$")) }
+    val overrideVersionCode = (project.findProperty("appVersionCode") as? String)
+      ?.trim()
+      ?.toIntOrNull()
+      ?.takeIf { it >= 1 }
+
+    versionCode = overrideVersionCode ?: 1
+    versionName = overrideVersionName ?: "1.0.0"
 
     val githubReleasesRepo = (project.findProperty("githubReleasesRepo") as? String)
       ?.trim()

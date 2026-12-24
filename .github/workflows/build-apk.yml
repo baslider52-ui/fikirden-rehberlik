@@ -1,5 +1,5 @@
 name: Android APK Build
-run-name: "Fikirden Rehberlik APK (${{ inputs.version_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || 'otomatik sürüm' }})"
+run-name: "Fikirden Rehberlik APK (${{ inputs.version_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || 'otomatik yeni sürüm' }})"
 
 on:
   push:
@@ -36,10 +36,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Determine app version
         id: app_ver
         env:
+          GH_TOKEN: ${{ github.token }}
           INPUT_VERSION: ${{ inputs.version_tag }}
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
@@ -48,25 +51,98 @@ jobs:
           if [ -z "$GRADLE_VER" ]; then
             GRADLE_VER="1.0.0"
           fi
+          export GRADLE_VER
 
-          if [ -n "$INPUT_VERSION" ]; then
-            RAW_VER="$INPUT_VERSION"
-          elif [ "$REF_TYPE" = "tag" ] && echo "$REF_NAME" | grep -qE '^v?[0-9]+\.[0-9]+\.[0-9]+$'; then
-            RAW_VER="$REF_NAME"
-          else
-            RAW_VER="$GRADLE_VER"
-          fi
+          OUTPUT_LINES=$(python3 - <<'PY'
+          import os, re, subprocess, sys
 
-          CLEAN_VER=$(printf '%s' "$RAW_VER" | sed 's/^v//' | tr -d '[:space:]')
-          if ! printf '%s' "$CLEAN_VER" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::warning::Geçersiz sürüm etiketi '$RAW_VER'. app/build.gradle.kts sürümü ($GRADLE_VER) kullanılacak."
-            CLEAN_VER="$GRADLE_VER"
-          fi
+          pattern = re.compile(r'^v([1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')
 
-          VERSION_TAG="v${CLEAN_VER}"
-          echo "version_name=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
-          echo "version_tag=${VERSION_TAG}" >> "$GITHUB_OUTPUT"
-          echo "App version detected: ${VERSION_TAG}"
+          def parse_ver(raw):
+              m = pattern.match(raw.strip())
+              if not m:
+                  return None
+              maj, mn, pt = int(m.group(1)), int(m.group(2)), int(m.group(3))
+              if maj < 1 or mn > 21 or pt > 12:
+                  return None
+              return (maj, mn, pt)
+
+          def next_ver(v):
+              maj, mn, pt = v
+              if pt < 12:
+                  return (maj, mn, pt + 1)
+              if mn < 21:
+                  return (maj, mn + 1, 0)
+              return (maj + 1, 0, 0)
+
+          def to_code(v):
+              maj, mn, pt = v
+              return (maj - 1) * 286 + mn * 13 + pt + 1
+
+          def normalize(raw):
+              s = raw.strip()
+              return s if s.startswith('v') else f'v{s}'
+
+          gradle_ver = parse_ver(normalize(os.environ.get('GRADLE_VER', '1.0.0'))) or (1, 0, 0)
+          input_raw = os.environ.get('INPUT_VERSION', '').strip()
+          ref_name = os.environ.get('REF_NAME', '').strip()
+          ref_type = os.environ.get('REF_TYPE', '').strip()
+
+          chosen = None
+          prev_tag = ''
+          reason = 'base'
+
+          if input_raw:
+              chosen = parse_ver(normalize(input_raw))
+              if chosen is not None:
+                  reason = 'manual_input'
+          elif ref_type == 'tag':
+              chosen = parse_ver(normalize(ref_name))
+              if chosen is not None:
+                  reason = 'git_tag'
+
+          if chosen is None:
+              candidates = []
+              try:
+                  out = subprocess.check_output(
+                      ['gh', 'release', 'list', '--limit', '100', '--json', 'tagName', '--jq', '.[].tagName'],
+                      text=True, stderr=subprocess.DEVNULL
+                  )
+                  candidates.extend(out.splitlines())
+              except Exception:
+                  pass
+              try:
+                  out = subprocess.check_output(
+                      ['git', 'tag', '--list', 'v*'],
+                      text=True, stderr=subprocess.DEVNULL
+                  )
+                  candidates.extend(out.splitlines())
+              except Exception:
+                  pass
+
+              valid = [p for t in candidates if (p := parse_ver(t)) is not None]
+              if valid:
+                  latest = max(valid)
+                  prev_tag = f'v{latest[0]}.{latest[1]}.{latest[2]}'
+                  chosen = next_ver(latest)
+                  reason = 'auto_increment'
+              else:
+                  chosen = gradle_ver
+                  reason = 'initial'
+
+          ver_name = f'{chosen[0]}.{chosen[1]}.{chosen[2]}'
+          ver_tag = f'v{ver_name}'
+          ver_code = to_code(chosen)
+          print(f'version_name={ver_name}')
+          print(f'version_tag={ver_tag}')
+          print(f'version_code={ver_code}')
+          print(f'prev_tag={prev_tag}')
+          print(f'reason={reason}')
+          PY
+          )
+
+          printf '%s\n' "$OUTPUT_LINES" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$OUTPUT_LINES"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v6
@@ -205,11 +281,11 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ${{ steps.gradle_setup.outputs.gradle_cmd }} :app:assembleRelease -PgithubReleasesRepo="${{ github.repository }}" --stacktrace --no-daemon
+        run: ${{ steps.gradle_setup.outputs.gradle_cmd }} :app:assembleRelease -PappVersionName="${{ steps.app_ver.outputs.version_name }}" -PappVersionCode="${{ steps.app_ver.outputs.version_code }}" -PgithubReleasesRepo="${{ github.repository }}" --stacktrace --no-daemon
 
       - name: Build Debug APK (fallback when release secrets are absent)
         if: steps.check_secrets.outputs.has_release != 'true'
-        run: ${{ steps.gradle_setup.outputs.gradle_cmd }} :app:assembleDebug -PgithubReleasesRepo="${{ github.repository }}" --stacktrace --no-daemon
+        run: ${{ steps.gradle_setup.outputs.gradle_cmd }} :app:assembleDebug -PappVersionName="${{ steps.app_ver.outputs.version_name }}" -PappVersionCode="${{ steps.app_ver.outputs.version_code }}" -PgithubReleasesRepo="${{ github.repository }}" --stacktrace --no-daemon
 
       - name: Package single versioned APK
         id: package_apk
@@ -285,6 +361,8 @@ jobs:
         if: always()
         env:
           VER_TAG: ${{ steps.app_ver.outputs.version_tag }}
+          VER_CODE: ${{ steps.app_ver.outputs.version_code }}
+          PREV_TAG: ${{ steps.app_ver.outputs.prev_tag }}
           GRADLE_CMD: ${{ steps.gradle_setup.outputs.gradle_cmd }}
           HAS_FIREBASE: ${{ steps.check_firebase.outputs.has_firebase }}
           HAS_RELEASE: ${{ steps.check_secrets.outputs.has_release }}
@@ -296,7 +374,11 @@ jobs:
         run: |
           {
             echo "### APK Derleme Özeti"
-            echo "- **Sürüm:** \`${VER_TAG:-belirlenemedi}\`"
+            if [ -n "$PREV_TAG" ]; then
+              echo "- **Sürüm:** \`${VER_TAG:-belirlenemedi}\` (kod: \`${VER_CODE:-?}\`, önceki: \`${PREV_TAG}\` → otomatik artırıldı)"
+            else
+              echo "- **Sürüm:** \`${VER_TAG:-belirlenemedi}\` (kod: \`${VER_CODE:-?}\`)"
+            fi
             echo "- **Derleyici:** \`${GRADLE_CMD:-çalıştırılmadı}\`"
             if [ "$HAS_FIREBASE" = "true" ]; then
               echo "- **Firebase (google-services.json):** Mevcut"
