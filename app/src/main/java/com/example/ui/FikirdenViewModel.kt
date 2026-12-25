@@ -6,10 +6,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiRepository
 import com.example.data.Curriculum
+import com.example.data.FikirdenExtensionsRepository
 import com.example.data.FikirdenRepository
 import com.example.data.FirebaseAiRepository
 import com.example.data.QuestionAttachment
+import com.example.model.AdminConfig
+import com.example.model.AnnouncementItem
 import com.example.model.AppNotification
+import com.example.model.AttendanceRecord
+import com.example.model.AttendanceStatus
 import com.example.model.BulkExam
 import com.example.model.ChatMessage
 import com.example.model.ChatThread
@@ -18,10 +23,14 @@ import com.example.model.CourseClass
 import com.example.model.CourseTeacher
 import com.example.model.ExamSummary
 import com.example.model.GeneratedQuiz
+import com.example.model.GlobalAppConfig
 import com.example.model.GradeStage
+import com.example.model.HomeworkItem
+import com.example.model.PlatformStats
 import com.example.model.PrivateQuestion
 import com.example.model.RankedStudent
 import com.example.model.ResourceBook
+import com.example.model.ScheduledExam
 import com.example.model.StudentSummary
 import com.example.model.SubjectResult
 import com.example.model.TeacherPerson
@@ -85,7 +94,20 @@ data class FikirdenUiState(
     val courseClasses: List<CourseClass> = emptyList(),
     val courseTeachers: List<CourseTeacher> = emptyList(),
     val teachers: List<TeacherPerson> = emptyList(),
-    val bulkExams: List<BulkExam> = emptyList()
+    val bulkExams: List<BulkExam> = emptyList(),
+
+    // Global App Config & Developer Admin Control
+    val globalConfig: GlobalAppConfig = GlobalAppConfig(),
+    val isDeveloperAdmin: Boolean = false,
+    val isAdminLoading: Boolean = false,
+    val platformStats: PlatformStats = PlatformStats(),
+    val adminUsers: List<UserProfile> = emptyList(),
+
+    // Eyotek-style Course & School Modules
+    val homeworks: List<HomeworkItem> = emptyList(),
+    val attendanceRecords: List<AttendanceRecord> = emptyList(),
+    val announcements: List<AnnouncementItem> = emptyList(),
+    val scheduledExams: List<ScheduledExam> = emptyList()
 ) {
     val activeRole: UserRole get() = profile?.parsedRole ?: UserRole.STUDENT
     val activeGradeLevel: Int get() = profile?.gradeLevel?.takeIf { it in 5..12 } ?: 12
@@ -97,13 +119,19 @@ data class FikirdenUiState(
 
 class FikirdenViewModel(
     private val repository: FikirdenRepository,
+    private val extensionsRepository: FikirdenExtensionsRepository? = null,
     private val aiRepository: AiRepository = FirebaseAiRepository(),
     private val currentUserId: String,
     private val initialEmail: String = "",
     private val initialDisplayName: String = ""
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(FikirdenUiState(isLoading = true))
+    private val _uiState = MutableStateFlow(
+        FikirdenUiState(
+            isLoading = true,
+            isDeveloperAdmin = AdminConfig.isDeveloperAdmin(initialEmail)
+        )
+    )
     val uiState: StateFlow<FikirdenUiState> = _uiState.asStateFlow()
 
     private var profileJob: Job? = null
@@ -123,6 +151,11 @@ class FikirdenViewModel(
     private var managerStudentsJob: Job? = null
     private var classesJob: Job? = null
     private var bulkExamsJob: Job? = null
+    private var globalConfigJob: Job? = null
+    private var homeworksJob: Job? = null
+    private var attendanceJob: Job? = null
+    private var announcementsJob: Job? = null
+    private var scheduledExamsJob: Job? = null
     private var lastObservedRole: UserRole? = null
     private var lastObservedCourseId: String? = null
     private var lastObservedStudentCourseId: String? = null
@@ -196,6 +229,21 @@ class FikirdenViewModel(
                     }
                 }
         }
+
+        val extRepo = extensionsRepository
+        if (extRepo != null) {
+            globalConfigJob?.cancel()
+            globalConfigJob = viewModelScope.launch {
+                extRepo.observeGlobalConfig().collect { cfg ->
+                    _uiState.update {
+                        it.copy(
+                            globalConfig = cfg,
+                            isDeveloperAdmin = it.isDeveloperAdmin || AdminConfig.isDeveloperAdmin(it.profile?.email)
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun attachRoleListeners(profile: UserProfile) {
@@ -214,12 +262,41 @@ class FikirdenViewModel(
         managerStudentsJob?.cancel()
         classesJob?.cancel()
         bulkExamsJob?.cancel()
+        homeworksJob?.cancel()
+        attendanceJob?.cancel()
+        announcementsJob?.cancel()
+        scheduledExamsJob?.cancel()
         lastObservedCourseId = null
         lastObservedStudentCourseId = null
         lastSharingSignature = null
         ownStudentSummary = null
         cachedTeacherExams = emptyList()
         cachedCourseRankingStudents = emptyList()
+
+        val extRepo = extensionsRepository
+        if (extRepo != null) {
+            val role = profile.parsedRole
+            homeworksJob = viewModelScope.launch {
+                extRepo.observeHomeworks(currentUserId, role).collect { list ->
+                    _uiState.update { it.copy(homeworks = list) }
+                }
+            }
+            attendanceJob = viewModelScope.launch {
+                extRepo.observeAttendance(currentUserId, role).collect { list ->
+                    _uiState.update { it.copy(attendanceRecords = list) }
+                }
+            }
+            announcementsJob = viewModelScope.launch {
+                extRepo.observeAnnouncements(currentUserId, role).collect { list ->
+                    _uiState.update { it.copy(announcements = list) }
+                }
+            }
+            scheduledExamsJob = viewModelScope.launch {
+                extRepo.observeScheduledExams(currentUserId, role).collect { list ->
+                    _uiState.update { it.copy(scheduledExams = list) }
+                }
+            }
+        }
 
         when (profile.parsedRole) {
             UserRole.STUDENT -> {
@@ -835,6 +912,10 @@ class FikirdenViewModel(
         text: String,
         attachments: List<QuestionAttachment>
     ) {
+        if (!_uiState.value.globalConfig.aiEnabled && !_uiState.value.isDeveloperAdmin) {
+            _uiState.update { it.copy(errorMessage = "AI Koç şu anda geliştirici tarafından geçici olarak durduruldu.") }
+            return
+        }
         val cleanText = text.trim()
         if (cleanText.isEmpty() && attachments.isEmpty()) return
         if (_uiState.value.isChatSending) return
@@ -1005,6 +1086,10 @@ class FikirdenViewModel(
     }
 
     fun generatePracticeQuiz(subject: String) {
+        if (!_uiState.value.globalConfig.aiEnabled && !_uiState.value.isDeveloperAdmin) {
+            _uiState.update { it.copy(errorMessage = "AI Koç şu anda geliştirici tarafından geçici olarak durduruldu.") }
+            return
+        }
         val grade = _uiState.value.activeGradeLevel
         val recent = _uiState.value.privateQuestions
         viewModelScope.launch {
@@ -1241,6 +1326,276 @@ class FikirdenViewModel(
                 .onFailure { e ->
                     _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Kod yenilenemedi.") }
                 }
+        }
+    }
+
+    // --- Developer Admin Operations (mehmetilkerbas@gmail.com only) ---
+    fun refreshAdminData() {
+        val ext = extensionsRepository ?: return
+        if (!_uiState.value.isDeveloperAdmin) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAdminLoading = true) }
+            ext.loadAdminSnapshot()
+                .onSuccess { (stats, users) ->
+                    _uiState.update {
+                        it.copy(
+                            isAdminLoading = false,
+                            platformStats = stats,
+                            adminUsers = users
+                        )
+                    }
+                }
+                .onFailure { e ->
+                    _uiState.update {
+                        it.copy(
+                            isAdminLoading = false,
+                            errorMessage = e.localizedMessage ?: "Yönetici verileri yüklenemedi."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun updateGlobalConfig(config: GlobalAppConfig) {
+        val ext = extensionsRepository ?: return
+        if (!_uiState.value.isDeveloperAdmin) return
+        viewModelScope.launch {
+            ext.saveGlobalConfig(config)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            globalConfig = config,
+                            snackMessage = "Sistem ayarları kaydedildi ve anında uygulandı."
+                        )
+                    }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Ayarlar kaydedilemedi.") }
+                }
+        }
+    }
+
+    fun sendAdminBroadcast(recipientIds: List<String>, title: String, body: String) {
+        val ext = extensionsRepository ?: return
+        if (!_uiState.value.isDeveloperAdmin) return
+        if (title.isBlank() || body.isBlank() || recipientIds.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Alıcı, başlık ve mesaj alanlarını doldurun.") }
+            return
+        }
+        val sender = _uiState.value.profile?.displayName.orEmpty().ifBlank { "Geliştirici" }
+        viewModelScope.launch {
+            ext.sendAdminBroadcast(recipientIds, sender, title, body)
+                .onSuccess { count ->
+                    _uiState.update { it.copy(snackMessage = "$count kullanıcıya anlık bildirim gönderildi.") }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Bildirim gönderilemedi.") }
+                }
+        }
+    }
+
+    // --- Eyotek-Style Modules: Homework, Attendance, Announcements, Scheduled Exams ---
+    fun assignHomework(
+        classId: String,
+        className: String,
+        subject: String,
+        title: String,
+        description: String,
+        dueDate: String,
+        targetStudents: List<StudentSummary>
+    ) {
+        val ext = extensionsRepository ?: return
+        val s = _uiState.value
+        if ((!s.globalConfig.homeworkEnabled || !s.globalConfig.coursePanelEnabled) && !s.isDeveloperAdmin) {
+            _uiState.update { it.copy(errorMessage = "Ödev / kurs paneli geçici olarak durduruldu.") }
+            return
+        }
+        if (title.isBlank() || subject.isBlank() || dueDate.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Ders, başlık ve son teslim tarihini girin.") }
+            return
+        }
+        val profile = s.profile ?: return
+        val courseId = s.managedCourse?.id ?: profile.courseId
+        val managerId = s.managedCourse?.managerId ?: targetStudents.firstOrNull()?.managerId.orEmpty()
+        viewModelScope.launch {
+            ext.createHomework(
+                courseId = courseId,
+                classId = classId.ifBlank { "genel" },
+                className = className.ifBlank { "Sınıf" },
+                managerId = managerId,
+                teacherName = profile.displayName.ifBlank { "Öğretmen" },
+                subject = subject,
+                title = title,
+                description = description,
+                dueDate = dueDate,
+                targetStudents = targetStudents
+            ).onSuccess {
+                _uiState.update { it.copy(snackMessage = "Ödev verildi ve öğrencilere/velilere bildirim gönderildi.") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Ödev kaydedilemedi.") }
+            }
+        }
+    }
+
+    fun toggleHomeworkCompleted(item: HomeworkItem) {
+        val ext = extensionsRepository ?: return
+        viewModelScope.launch {
+            ext.toggleHomeworkCompleted(item)
+                .onSuccess { nowDone ->
+                    _uiState.update {
+                        it.copy(snackMessage = if (nowDone) "Ödev tamamlandı olarak işaretlendi." else "Ödev tekrar bekliyor olarak güncellendi.")
+                    }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Ödev güncellenemedi.") }
+                }
+        }
+    }
+
+    fun deleteHomework(homeworkId: String) {
+        val ext = extensionsRepository ?: return
+        viewModelScope.launch {
+            ext.deleteHomework(homeworkId)
+                .onSuccess { _uiState.update { it.copy(snackMessage = "Ödev silindi.") } }
+        }
+    }
+
+    fun saveAttendanceBatch(
+        classId: String,
+        className: String,
+        date: String,
+        statuses: Map<String, AttendanceStatus>,
+        note: String = ""
+    ) {
+        val ext = extensionsRepository ?: return
+        val s = _uiState.value
+        if (!s.globalConfig.coursePanelEnabled && !s.isDeveloperAdmin) {
+            _uiState.update { it.copy(errorMessage = "Kurs paneli geçici olarak durduruldu.") }
+            return
+        }
+        val profile = s.profile ?: return
+        val studentsById = s.assignedStudents.associateBy { it.studentId }
+        val courseId = s.managedCourse?.id ?: profile.courseId
+        val managerId = s.managedCourse?.managerId ?: s.assignedStudents.firstOrNull()?.managerId.orEmpty()
+        viewModelScope.launch {
+            ext.saveAttendanceBatch(
+                courseId = courseId,
+                classId = classId.ifBlank { "genel" },
+                className = className.ifBlank { "Sınıf" },
+                managerId = managerId,
+                teacherName = profile.displayName.ifBlank { "Öğretmen" },
+                date = date,
+                statuses = statuses,
+                studentsById = studentsById,
+                note = note
+            ).onSuccess { count ->
+                _uiState.update { it.copy(snackMessage = "$count öğrenci için yoklama kaydedildi.") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Yoklama kaydedilemedi.") }
+            }
+        }
+    }
+
+    fun publishAnnouncement(
+        classId: String,
+        className: String,
+        title: String,
+        body: String,
+        targetStudents: List<StudentSummary>,
+        teacherIds: List<String> = emptyList()
+    ) {
+        val ext = extensionsRepository ?: return
+        val s = _uiState.value
+        if (!s.globalConfig.coursePanelEnabled && !s.isDeveloperAdmin) {
+            _uiState.update { it.copy(errorMessage = "Kurs paneli geçici olarak durduruldu.") }
+            return
+        }
+        if (title.isBlank() || body.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Duyuru başlığı ve içeriği boş olamaz.") }
+            return
+        }
+        val profile = s.profile ?: return
+        val courseId = s.managedCourse?.id ?: profile.courseId
+        val managerId = s.managedCourse?.managerId ?: targetStudents.firstOrNull()?.managerId.orEmpty()
+        viewModelScope.launch {
+            ext.createAnnouncement(
+                courseId = courseId,
+                classId = classId,
+                className = className,
+                managerId = managerId,
+                authorName = profile.displayName.ifBlank { "Kurs Yönetimi" },
+                title = title,
+                body = body,
+                studentIds = targetStudents.map { it.studentId },
+                parentIds = targetStudents.flatMap { it.parentIds },
+                teacherIds = teacherIds
+            ).onSuccess {
+                _uiState.update { it.copy(snackMessage = "Duyuru yayınlandı ve anlık bildirim gönderildi.") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Duyuru yayınlanamadı.") }
+            }
+        }
+    }
+
+    fun deleteAnnouncement(id: String) {
+        val ext = extensionsRepository ?: return
+        viewModelScope.launch {
+            ext.deleteAnnouncement(id)
+                .onSuccess { _uiState.update { it.copy(snackMessage = "Duyuru silindi.") } }
+        }
+    }
+
+    fun scheduleMockExam(
+        classId: String,
+        className: String,
+        publisher: String,
+        bookletName: String,
+        examType: String,
+        examDate: String,
+        examTime: String,
+        targetStudents: List<StudentSummary>,
+        teacherIds: List<String> = emptyList()
+    ) {
+        val ext = extensionsRepository ?: return
+        val s = _uiState.value
+        val profile = s.profile ?: return
+        if (publisher.isBlank() || bookletName.isBlank() || examDate.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Yayın, deneme adı ve tarih girin.") }
+            return
+        }
+        val isSelfStudent = profile.parsedRole == UserRole.STUDENT
+        val students = if (isSelfStudent) listOf(currentUserId) else targetStudents.map { it.studentId }
+        val parents = if (isSelfStudent) profile.parentIds else targetStudents.flatMap { it.parentIds }
+        val courseId = s.managedCourse?.id ?: profile.courseId
+        val managerId = if (isSelfStudent) "" else (s.managedCourse?.managerId ?: targetStudents.firstOrNull()?.managerId.orEmpty())
+        viewModelScope.launch {
+            ext.createScheduledExam(
+                courseId = courseId,
+                classId = classId,
+                className = className,
+                managerId = managerId,
+                creatorName = profile.displayName.ifBlank { "Kurs Yönetimi" },
+                publisher = publisher,
+                bookletName = bookletName,
+                examType = examType,
+                examDate = examDate,
+                examTime = examTime,
+                studentIds = students,
+                parentIds = parents,
+                teacherIds = teacherIds
+            ).onSuccess {
+                _uiState.update { it.copy(snackMessage = "Deneme takvime eklendi; yaklaşırken hatırlatma bildirimi gelecek.") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Deneme takvime eklenemedi.") }
+            }
+        }
+    }
+
+    fun deleteScheduledExam(id: String) {
+        val ext = extensionsRepository ?: return
+        viewModelScope.launch {
+            ext.deleteScheduledExam(id)
+                .onSuccess { _uiState.update { it.copy(snackMessage = "Planlı deneme kaldırıldı.") } }
         }
     }
 

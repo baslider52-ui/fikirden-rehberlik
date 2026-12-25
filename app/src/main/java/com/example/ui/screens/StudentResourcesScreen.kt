@@ -46,20 +46,58 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Surface
+import androidx.compose.ui.graphics.Brush
 import com.example.data.Curriculum
 import com.example.model.ResourceBook
 import com.example.ui.FikirdenUiState
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.NotificationBellButton
+import com.example.ui.theme.NavyDeep
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RoyalBlue
 
 @Composable
 fun StudentResourcesScreen(
     state: FikirdenUiState,
     onAddBook: (title: String, publisher: String, subject: String, totalTests: Int, totalQuestions: Int) -> Unit,
-    onUpdateProgress: (book: ResourceBook, completedTests: Int, solvedQuestions: Int) -> Unit
+    onUpdateProgress: (book: ResourceBook, completedTests: Int, solvedQuestions: Int) -> Unit,
+    onOpenAiCoach: () -> Unit = {},
+    onOpenNotifications: () -> Unit = {}
 ) {
     val subjects = remember(state.activeGradeLevel) { Curriculum.subjectsForGrade(state.activeGradeLevel) }
     var showAddDialog by remember { mutableStateOf(false) }
     var editingBook by remember { mutableStateOf<ResourceBook?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    val categories = remember {
+        listOf(
+            "Tümü",
+            "Konu Anlatımları",
+            "Soru Bankaları",
+            "Deneme Sınavları",
+            "Kişiselleştirilmiş Testler",
+            "AI Alıştırmaları"
+        )
+    }
+    var selectedCategory by remember { mutableStateOf("Tümü") }
+    val filteredBooks = remember(state.books, searchQuery, selectedCategory) {
+        val q = searchQuery.trim().lowercase()
+        state.books.filter { book ->
+            val matchesQuery = q.isEmpty() ||
+                book.title.lowercase().contains(q) ||
+                book.subject.lowercase().contains(q) ||
+                book.publisher.lowercase().contains(q)
+            val matchesCat = when (selectedCategory) {
+                "Tümü", "Soru Bankaları" -> true
+                "Deneme Sınavları" -> book.title.lowercase().contains("deneme")
+                "Konu Anlatımları" -> book.title.lowercase().contains("konu") || book.title.lowercase().contains("anlatım")
+                else -> false
+            }
+            matchesQuery && matchesCat
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -87,36 +125,132 @@ fun StudentResourcesScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Button(
-                    onClick = { showAddDialog = true },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
-                    modifier = Modifier.testTag("add_book_button")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Outlined.Add, contentDescription = null)
-                    Spacer(Modifier.width(4.dp))
-                    Text("Ekle")
+                    Button(
+                        onClick = { showAddDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
+                        modifier = Modifier.testTag("add_book_button")
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Ekle")
+                    }
+                    NotificationBellButton(
+                        unreadCount = state.unreadNotificationCount,
+                        onClick = onOpenNotifications
+                    )
                 }
             }
         }
 
-        if (state.books.isEmpty()) {
+        // Quick 1-tap AI Coach banner
+        item {
+            Surface(
+                onClick = onOpenAiCoach,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("resources_open_ai_coach_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .background(Brush.horizontalGradient(listOf(NavyDeep, RoyalBlue)))
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = PureWhite
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "AI Koç ile Alıştırma & Analiz",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite
+                        )
+                        Text(
+                            text = "Çözemediğin soruyu yükle veya kişiselleştirilmiş mini test üret.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PureWhite.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Search Bar
+        item {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Kitap, ders veya yayınevi ara...") },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("resources_search_input")
+            )
+        }
+
+        // Category Filter Chips
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(categories) { cat ->
+                    FilterChip(
+                        selected = selectedCategory == cat,
+                        onClick = { selectedCategory = cat },
+                        label = { Text(cat) }
+                    )
+                }
+            }
+        }
+
+        if (selectedCategory == "Kişiselleştirilmiş Testler" || selectedCategory == "AI Alıştırmaları") {
             item {
                 EmptyStateCard(
-                    icon = Icons.Outlined.MenuBook,
-                    title = "Henüz kaynak kitap eklemediniz",
-                    description = "Çalıştığınız soru bankalarını ekleyip test bazlı ilerlemenizi takip edin.",
+                    icon = Icons.Outlined.AutoAwesome,
+                    title = selectedCategory,
+                    description = "Seviyene ve eksik konularına özel alıştırmaları AI Koç üzerinden hemen başlatabilirsin.",
                     action = {
                         Button(
-                            onClick = { showAddDialog = true },
+                            onClick = onOpenAiCoach,
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
-                        ) { Text("İlk Kitabı Ekle") }
+                            colors = ButtonDefaults.buttonColors(containerColor = NavyDeep, contentColor = PureWhite)
+                        ) { Text("AI Koç'u Aç") }
                     }
                 )
             }
+        } else if (filteredBooks.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    icon = Icons.Outlined.MenuBook,
+                    title = if (state.books.isEmpty()) "Henüz kaynak kitap eklemediniz" else "Sonuç bulunamadı",
+                    description = if (state.books.isEmpty()) {
+                        "Çalıştığınız soru bankalarını ekleyip test bazlı ilerlemenizi takip edin."
+                    } else {
+                        "Arama veya filtre ölçütünü değiştirerek tekrar deneyin."
+                    },
+                    action = if (state.books.isEmpty()) {
+                        {
+                            Button(
+                                onClick = { showAddDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
+                            ) { Text("İlk Kitabı Ekle") }
+                        }
+                    } else null
+                )
+            }
         } else {
-            items(state.books, key = { it.id }) { book ->
+            items(filteredBooks, key = { it.id }) { book ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(18.dp),

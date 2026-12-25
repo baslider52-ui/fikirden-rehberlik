@@ -57,13 +57,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.core.QrHelper
 import com.example.data.Curriculum
+import com.example.model.AttendanceStatus
 import com.example.ui.FikirdenUiState
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MetricStatCard
 import com.example.ui.components.NetTrendChart
 import com.example.ui.components.NotificationBellButton
 import com.example.ui.components.SubjectBarChart
+import com.example.ui.theme.IceBlue
+import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.SemanticColors
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import kotlinx.coroutines.launch
 
@@ -128,7 +133,7 @@ fun ParentScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(PureWhite),
+            .background(IceBlue),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -356,6 +361,121 @@ fun ParentScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                }
+
+                // Eyotek Summary Card for linked student
+                item {
+                    val childHomeworks = remember(state.homeworks, child.studentId) {
+                        state.homeworks.filter { child.studentId in it.studentIds }
+                    }
+                    val doneHw = remember(childHomeworks, child.studentId) {
+                        childHomeworks.count { child.studentId in it.completedStudentIds }
+                    }
+                    val pendingHw = (childHomeworks.size - doneHw).coerceAtLeast(0)
+                    val childAttendance = remember(state.attendanceRecords, child.studentId) {
+                        state.attendanceRecords.filter { it.studentId == child.studentId }
+                    }
+                    val presentCount = childAttendance.count { it.status == AttendanceStatus.PRESENT.name }
+                    val absentCount = childAttendance.count { it.status == AttendanceStatus.ABSENT.name }
+                    val lateCount = childAttendance.count { it.status == AttendanceStatus.LATE.name }
+                    val nextExam = remember(state.scheduledExams, child.studentId) {
+                        state.scheduledExams.firstOrNull { it.studentIds.isEmpty() || child.studentId in it.studentIds }
+                    }
+                    val latestAnnouncement = state.announcements.firstOrNull()
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = PureWhite),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Kurs Takip Özeti",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = NavyDeep
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = SemanticColors.successContainer(),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text("Ödev", style = MaterialTheme.typography.labelSmall, color = SemanticColors.onSuccessContainer())
+                                        Text(
+                                            text = "$doneHw Yapıldı",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = SemanticColors.onSuccessContainer()
+                                        )
+                                        Text(
+                                            text = "$pendingHw bekliyor",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SemanticColors.onSuccessContainer()
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text("Yoklama", style = MaterialTheme.typography.labelSmall, color = NavyDeep)
+                                        Text(
+                                            text = "$presentCount Var • $absentCount Yok",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = NavyDeep
+                                        )
+                                        Text(
+                                            text = "$lateCount geç kalma",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            if (nextExam != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = SemanticColors.warningContainer(),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text("Yaklaşan Deneme", style = MaterialTheme.typography.labelSmall, color = SemanticColors.onWarningContainer())
+                                        Text(
+                                            text = "${nextExam.publisher} • ${nextExam.bookletName}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = SemanticColors.onWarningContainer()
+                                        )
+                                        Text(
+                                            text = "${nextExam.examType} • ${nextExam.examDate} ${nextExam.examTime}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SemanticColors.onWarningContainer()
+                                        )
+                                    }
+                                }
+                            }
+                            if (latestAnnouncement != null) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("Son Duyuru", style = MaterialTheme.typography.labelSmall, color = RoyalBlue, fontWeight = FontWeight.SemiBold)
+                                    Text(latestAnnouncement.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                    Text(latestAnnouncement.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                         }
                     }
                 }

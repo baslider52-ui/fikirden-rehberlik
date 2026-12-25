@@ -9,23 +9,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 private val LightColorScheme = lightColorScheme(
-    primary = RoyalBlue,
+    primary = NavyDeep,
     onPrimary = PureWhite,
     primaryContainer = SkyBlueSoft,
-    onPrimaryContainer = RoyalBlueDark,
-    secondary = NavyDeep,
+    onPrimaryContainer = NavyDeep,
+    secondary = RoyalBlue,
     onSecondary = PureWhite,
-    secondaryContainer = IceBlue,
-    onSecondaryContainer = NavyDeep,
-    tertiary = IndigoAccent,
+    secondaryContainer = Color(0xFFEFF6FF),
+    onSecondaryContainer = RoyalBlueDark,
+    tertiary = TealAccent,
     onTertiary = PureWhite,
-    tertiaryContainer = Color(0xFFEEF2FF),
-    onTertiaryContainer = IndigoAccent,
-    background = CanvasWhite,
+    tertiaryContainer = TealSoft,
+    onTertiaryContainer = TealDark,
+    background = IceBlue,
     onBackground = InkPrimary,
     surface = PureWhite,
     onSurface = InkPrimary,
-    surfaceVariant = IceBlue,
+    surfaceVariant = SurfaceMuted,
     onSurfaceVariant = InkSecondary,
     surfaceContainerLowest = PureWhite,
     surfaceContainerLow = PureWhite,
@@ -67,10 +67,6 @@ val AppShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
-/**
- * Her zaman parlak, temiz beyaz açık tema kullanır; cihaz karanlık modda olsa bile
- * uygulamanın arka planı beyaz ve yüksek okunabilirlikte kalır.
- */
 @Composable
 fun FikirdenTheme(
     @Suppress("UNUSED_PARAMETER") darkTheme: Boolean = false,

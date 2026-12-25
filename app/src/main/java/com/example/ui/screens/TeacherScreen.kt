@@ -30,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,9 +41,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.Curriculum
+import com.example.model.AttendanceStatus
+import com.example.model.StudentSummary
 import com.example.ui.FikirdenUiState
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.NotificationBellButton
+import com.example.ui.theme.IceBlue
+import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SemanticColors
 
@@ -52,16 +57,25 @@ fun TeacherScreen(
     showAnalysisTab: Boolean,
     onSelectStudent: (String) -> Unit,
     onJoinCourseAsTeacher: (code: String, branch: String) -> Unit,
-    onOpenNotifications: () -> Unit
+    onOpenNotifications: () -> Unit,
+    onAssignHomework: (classId: String, className: String, subject: String, title: String, desc: String, dueDate: String, targets: List<StudentSummary>) -> Unit = { _, _, _, _, _, _, _ -> },
+    onDeleteHomework: (String) -> Unit = {},
+    onSaveAttendance: (classId: String, className: String, date: String, statuses: Map<String, AttendanceStatus>, note: String) -> Unit = { _, _, _, _, _ -> },
+    onPublishAnnouncement: (classId: String, className: String, title: String, body: String, targets: List<StudentSummary>, teachers: List<String>) -> Unit = { _, _, _, _, _, _ -> },
+    onDeleteAnnouncement: (String) -> Unit = {},
+    onScheduleExam: (classId: String, className: String, publisher: String, booklet: String, type: String, date: String, time: String, targets: List<StudentSummary>, teachers: List<String>) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onDeleteScheduledExam: (String) -> Unit = {}
 ) {
     val profile = state.profile
     var joinCode by remember { mutableStateOf("") }
     var branch by remember(profile?.branch) { mutableStateOf(profile?.branch.orEmpty()) }
+    var subTab by remember { mutableIntStateOf(0) } // 0 = Öğrenciler, 1 = Ödevler, 2 = Yoklama, 3 = Duyuru
+    val coursePaused = !state.globalConfig.coursePanelEnabled && !state.isDeveloperAdmin
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(PureWhite),
+            .background(IceBlue),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -93,6 +107,10 @@ fun TeacherScreen(
                     onClick = onOpenNotifications
                 )
             }
+        }
+
+        if (coursePaused) {
+            item { CoursePausedNoticeCard() }
         }
 
         if (!showAnalysisTab) {
@@ -169,67 +187,126 @@ fun TeacherScreen(
                         }
                     }
                 }
-            } else if (state.assignedStudents.isEmpty()) {
-                item {
-                    EmptyStateCard(
-                        icon = Icons.Outlined.Groups,
-                        title = "Sınıf ataması bekleniyor",
-                        description = "${profile?.courseName.orEmpty()} kursuna bağlısınız. Yöneticiniz sizi bir sınıfa atadığında anlık bildirim alacaksınız ve öğrenciler burada görünecek."
-                    )
-                }
             } else {
-                items(state.assignedStudents, key = { it.studentId }) { stu ->
-                    val selected = stu.studentId == state.selectedTeacherStudent?.studentId
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectStudent(stu.studentId) },
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                            else PureWhite
-                        ),
-                        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                        listOf("Öğrenciler", "Ödevler", "Yoklama", "Duyuru").forEachIndexed { idx, label ->
+                            val selected = subTab == idx
+                            Surface(
+                                onClick = { subTab = idx },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (selected) NavyDeep else PureWhite,
+                                border = BorderStroke(1.dp, if (selected) NavyDeep else MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(stu.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                                    Text(
-                                        "${stu.className.ifBlank { "${stu.gradeLevel}. Sınıf" }} • Sınıf #${stu.classRank} • Kurs #${stu.courseRank}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer
-                                ) {
-                                    Text(
-                                        text = "${Curriculum.formatNet(stu.lastExamNet)} net",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                            if (stu.generalEvaluation.isNotBlank()) {
                                 Text(
-                                    text = stu.generalEvaluation,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) PureWhite else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                 )
                             }
                         }
+                    }
+                }
+
+                when (subTab) {
+                    0 -> if (state.assignedStudents.isEmpty()) {
+                        item {
+                            EmptyStateCard(
+                                icon = Icons.Outlined.Groups,
+                                title = "Sınıf ataması bekleniyor",
+                                description = "${profile?.courseName.orEmpty()} kursuna bağlısınız. Yöneticiniz sizi bir sınıfa atadığında anlık bildirim alacaksınız ve öğrenciler burada görünecek."
+                            )
+                        }
+                    } else {
+                        items(state.assignedStudents, key = { it.studentId }) { stu ->
+                            val selected = stu.studentId == state.selectedTeacherStudent?.studentId
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectStudent(stu.studentId) },
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                    else PureWhite
+                                ),
+                                border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(stu.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                            Text(
+                                                "${stu.className.ifBlank { "${stu.gradeLevel}. Sınıf" }} • Sınıf #${stu.classRank} • Kurs #${stu.courseRank}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
+                                            Text(
+                                                text = "${Curriculum.formatNet(stu.lastExamNet)} net",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                    if (stu.generalEvaluation.isNotBlank()) {
+                                        Text(
+                                            text = stu.generalEvaluation,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    1 -> item {
+                        TeacherHomeworkSection(
+                            homeworks = state.homeworks,
+                            students = state.assignedStudents,
+                            homeworkEnabled = (state.globalConfig.homeworkEnabled && !coursePaused) || state.isDeveloperAdmin,
+                            onAssignHomework = onAssignHomework,
+                            onDeleteHomework = onDeleteHomework
+                        )
+                    }
+                    2 -> item {
+                        TeacherAttendanceSection(
+                            students = state.assignedStudents,
+                            onSaveAttendance = onSaveAttendance
+                        )
+                    }
+                    else -> item {
+                        CourseAnnouncementsAndCalendarSection(
+                            announcements = state.announcements,
+                            scheduledExams = state.scheduledExams,
+                            students = state.assignedStudents,
+                            teacherIds = listOfNotNull(profile?.userId?.takeIf { it.isNotBlank() }),
+                            onPublishAnnouncement = onPublishAnnouncement,
+                            onDeleteAnnouncement = onDeleteAnnouncement,
+                            onScheduleExam = onScheduleExam,
+                            onDeleteScheduledExam = onDeleteScheduledExam
+                        )
                     }
                 }
             }

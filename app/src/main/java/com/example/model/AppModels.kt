@@ -319,6 +319,133 @@ data class CourseTeacher(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class GlobalAppConfig(
+    @DocumentId val id: String = "global",
+    val maintenanceMode: Boolean = false,
+    val maintenanceMessage: String = "Uygulamamız şu anda bakım molasında. Kısa süre içinde tekrar hizmetinizdeyiz.",
+    val aiEnabled: Boolean = true,
+    val coursePanelEnabled: Boolean = true,
+    val homeworkEnabled: Boolean = true,
+    val updatedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+enum class AttendanceStatus(val label: String) {
+    PRESENT("Var"),
+    ABSENT("Yok"),
+    LATE("Geç"),
+    EXCUSED("İzinli");
+
+    companion object {
+        fun fromRaw(raw: String?): AttendanceStatus =
+            entries.firstOrNull { it.name == raw } ?: PRESENT
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class HomeworkItem(
+    @DocumentId val id: String = "",
+    val courseId: String = "",
+    val classId: String = "",
+    val className: String = "",
+    val managerId: String = "",
+    val teacherId: String = "",
+    val teacherName: String = "",
+    val subject: String = "",
+    val title: String = "",
+    val description: String = "",
+    val dueDate: String = "",
+    val studentIds: List<String> = emptyList(),
+    val completedStudentIds: List<String> = emptyList(),
+    val parentIds: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AttendanceRecord(
+    @DocumentId val id: String = "",
+    val courseId: String = "",
+    val classId: String = "",
+    val className: String = "",
+    val managerId: String = "",
+    val teacherId: String = "",
+    val teacherName: String = "",
+    val studentId: String = "",
+    val studentName: String = "",
+    val parentIds: List<String> = emptyList(),
+    val date: String = "",
+    val status: String = AttendanceStatus.PRESENT.name,
+    val note: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val parsedStatus: AttendanceStatus get() = AttendanceStatus.fromRaw(status)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AnnouncementItem(
+    @DocumentId val id: String = "",
+    val courseId: String = "",
+    val classId: String = "",
+    val className: String = "",
+    val managerId: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val title: String = "",
+    val body: String = "",
+    val studentIds: List<String> = emptyList(),
+    val parentIds: List<String> = emptyList(),
+    val teacherIds: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ScheduledExam(
+    @DocumentId val id: String = "",
+    val courseId: String = "",
+    val classId: String = "",
+    val className: String = "",
+    val managerId: String = "",
+    val creatorId: String = "",
+    val publisher: String = "",
+    val bookletName: String = "",
+    val examType: String = "TYT",
+    val examDate: String = "",
+    val examTime: String = "10:00",
+    val studentIds: List<String> = emptyList(),
+    val parentIds: List<String> = emptyList(),
+    val teacherIds: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class PlatformStats(
+    val totalUsers: Int = 0,
+    val studentCount: Int = 0,
+    val parentCount: Int = 0,
+    val teacherCount: Int = 0,
+    val managerCount: Int = 0,
+    val courseCount: Int = 0,
+    val examCount: Int = 0,
+    val homeworkCount: Int = 0,
+    val announcementCount: Int = 0
+)
+
+object AdminConfig {
+    const val DEVELOPER_ADMIN_EMAIL = "mehmetilkerbas@gmail.com"
+
+    fun isDeveloperAdmin(email: String?): Boolean =
+        email?.trim()?.equals(DEVELOPER_ADMIN_EMAIL, ignoreCase = true) == true
+}
+
 sealed interface UiState<out T> {
     data object Idle : UiState<Nothing>
     data object Loading : UiState<Nothing>

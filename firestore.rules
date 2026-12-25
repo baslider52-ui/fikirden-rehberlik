@@ -16,6 +16,13 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
+    function isDeveloperAdmin() {
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'mehmetilkerbas@gmail.com';
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -123,8 +130,87 @@ service cloud.firestore {
              isStr(data.senderName, 0, 100) &&
              isStr(data.title, 1, 120) &&
              isStr(data.body, 1, 320) &&
-             data.type in ['EXAM', 'COURSE', 'PARENT_LINK', 'TEACHER_ASSIGN', 'GENERAL'] &&
+             data.type in ['EXAM', 'EXAM_REMINDER', 'COURSE', 'PARENT_LINK', 'TEACHER_ASSIGN', 'HOMEWORK', 'ATTENDANCE', 'ANNOUNCEMENT', 'GENERAL'] &&
              data.read is bool &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidAppConfig(data) {
+      return data.maintenanceMode is bool &&
+             isStr(data.maintenanceMessage, 0, 400) &&
+             data.aiEnabled is bool &&
+             data.coursePanelEnabled is bool &&
+             data.homeworkEnabled is bool &&
+             isStr(data.updatedBy, 0, 150) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidHomework(data) {
+      return isStr(data.courseId, 0, 128) &&
+             isStr(data.classId, 1, 128) &&
+             isStr(data.className, 0, 80) &&
+             isStr(data.managerId, 0, 128) &&
+             isStr(data.teacherId, 1, 128) &&
+             isStr(data.teacherName, 0, 100) &&
+             isStr(data.subject, 1, 60) &&
+             isStr(data.title, 1, 140) &&
+             isStr(data.description, 0, 1000) &&
+             isStr(data.dueDate, 1, 30) &&
+             isBoundedList(data, 'studentIds', 200) &&
+             isBoundedList(data, 'completedStudentIds', 200) &&
+             isBoundedList(data, 'parentIds', 200) &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidAttendance(data) {
+      return isStr(data.courseId, 0, 128) &&
+             isStr(data.classId, 1, 128) &&
+             isStr(data.className, 0, 80) &&
+             isStr(data.managerId, 0, 128) &&
+             isStr(data.teacherId, 1, 128) &&
+             isStr(data.teacherName, 0, 100) &&
+             isStr(data.studentId, 1, 128) &&
+             isStr(data.studentName, 0, 100) &&
+             isBoundedList(data, 'parentIds', 10) &&
+             isStr(data.date, 1, 30) &&
+             data.status in ['PRESENT', 'ABSENT', 'LATE', 'EXCUSED'] &&
+             isStr(data.note, 0, 240) &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidAnnouncement(data) {
+      return isStr(data.courseId, 0, 128) &&
+             isStr(data.classId, 0, 128) &&
+             isStr(data.className, 0, 80) &&
+             isStr(data.managerId, 0, 128) &&
+             isStr(data.authorId, 1, 128) &&
+             isStr(data.authorName, 0, 100) &&
+             isStr(data.title, 1, 140) &&
+             isStr(data.body, 1, 1200) &&
+             isBoundedList(data, 'studentIds', 200) &&
+             isBoundedList(data, 'parentIds', 200) &&
+             isBoundedList(data, 'teacherIds', 50) &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidScheduledExam(data) {
+      return isStr(data.courseId, 0, 128) &&
+             isStr(data.classId, 0, 128) &&
+             isStr(data.className, 0, 80) &&
+             isStr(data.managerId, 0, 128) &&
+             isStr(data.creatorId, 1, 128) &&
+             isStr(data.publisher, 1, 100) &&
+             isStr(data.bookletName, 1, 120) &&
+             isStr(data.examType, 1, 40) &&
+             isStr(data.examDate, 1, 30) &&
+             isStr(data.examTime, 1, 16) &&
+             isBoundedList(data, 'studentIds', 200) &&
+             isBoundedList(data, 'parentIds', 200) &&
+             isBoundedList(data, 'teacherIds', 50) &&
              isValidTs(data.createdAt) &&
              isValidTs(data.updatedAt);
     }
@@ -259,10 +345,21 @@ service cloud.firestore {
              isValidTs(data.updatedAt);
     }
 
-    // --- 1. User Profile (Owner Only) ---
-    match /users/{userId} {
-      allow get: if isOwner(userId) && isValidId(userId);
+    // --- 0. Global App Controls (Developer Admin Write, Signed-In Read) ---
+    match /appConfig/{configId} {
+      allow get: if isSignedIn() && configId == 'global';
       allow list: if false;
+      allow create, update: if isDeveloperAdmin() && configId == 'global' &&
+        incoming().keys().hasAll(['maintenanceMode', 'maintenanceMessage', 'aiEnabled', 'coursePanelEnabled', 'homeworkEnabled', 'updatedBy', 'updatedAt']) &&
+        incoming().keys().hasOnly(['maintenanceMode', 'maintenanceMessage', 'aiEnabled', 'coursePanelEnabled', 'homeworkEnabled', 'updatedBy', 'updatedAt']) &&
+        isValidAppConfig(incoming());
+      allow delete: if false;
+    }
+
+    // --- 1. User Profile (Owner or Developer Admin read) ---
+    match /users/{userId} {
+      allow get: if (isOwner(userId) || isDeveloperAdmin()) && isValidId(userId);
+      allow list: if isDeveloperAdmin();
       allow create: if isOwner(userId) && isValidId(userId) &&
         incoming().userId == request.auth.uid &&
         incoming().keys().hasAll(['userId', 'displayName', 'email', 'role', 'gradeLevel', 'gradeStage', 'linkCode', 'parentIds', 'linkedStudentIds', 'createdAt', 'updatedAt']) &&
@@ -385,12 +482,14 @@ service cloud.firestore {
     // --- 2. Role-Scoped Exam Summaries (No private question files!) ---
     match /examSummaries/{examId} {
       allow get: if isSignedIn() && isValidId(examId) && (
+        isDeveloperAdmin() ||
         existing().studentId == request.auth.uid ||
         request.auth.uid in existing().parentIds ||
         request.auth.uid in existing().teacherIds ||
         existing().managerId == request.auth.uid
       );
       allow list: if isSignedIn() && (
+        isDeveloperAdmin() ||
         resource.data.studentId == request.auth.uid ||
         request.auth.uid in resource.data.parentIds ||
         request.auth.uid in resource.data.teacherIds ||
@@ -513,7 +612,7 @@ service cloud.firestore {
     // --- 5. Courses, Teachers, Classes & Bulk Exams ---
     match /courses/{courseId} {
       allow get: if isSignedIn() && isValidId(courseId);
-      allow list: if isSignedIn() && resource.data.managerId == request.auth.uid;
+      allow list: if isSignedIn() && (resource.data.managerId == request.auth.uid || isDeveloperAdmin());
       allow create: if isSignedIn() && isValidId(courseId) &&
         incoming().managerId == request.auth.uid &&
         incoming().keys().hasAll(['name', 'managerId', 'joinCode', 'createdAt', 'updatedAt']) &&
@@ -617,6 +716,129 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['publisher', 'bookletName', 'examDate', 'examType', 'teacherIds', 'resultsCount', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(examId) && existing().managerId == request.auth.uid;
       }
+    }
+
+    // --- 6. Eyotek-Style Modules: Homeworks, Attendance, Announcements, Scheduled Exams ---
+    match /homeworks/{homeworkId} {
+      allow get: if isSignedIn() && isValidId(homeworkId) && (
+        isDeveloperAdmin() ||
+        existing().managerId == request.auth.uid ||
+        existing().teacherId == request.auth.uid ||
+        request.auth.uid in existing().studentIds ||
+        request.auth.uid in existing().parentIds
+      );
+      allow list: if isSignedIn() && (
+        isDeveloperAdmin() ||
+        resource.data.managerId == request.auth.uid ||
+        resource.data.teacherId == request.auth.uid ||
+        request.auth.uid in resource.data.studentIds ||
+        request.auth.uid in resource.data.parentIds
+      );
+      allow create: if isSignedIn() && isValidId(homeworkId) &&
+        (incoming().teacherId == request.auth.uid || incoming().managerId == request.auth.uid) &&
+        incoming().keys().hasAll(['courseId', 'classId', 'className', 'managerId', 'teacherId', 'teacherName', 'subject', 'title', 'description', 'dueDate', 'studentIds', 'completedStudentIds', 'parentIds', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['courseId', 'classId', 'className', 'managerId', 'teacherId', 'teacherName', 'subject', 'title', 'description', 'dueDate', 'studentIds', 'completedStudentIds', 'parentIds', 'createdAt', 'updatedAt']) &&
+        isValidHomework(incoming());
+      allow update: if isSignedIn() && isValidId(homeworkId) &&
+        isValidHomework(incoming()) &&
+        incoming().teacherId == existing().teacherId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          ((existing().teacherId == request.auth.uid || existing().managerId == request.auth.uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'title', 'description', 'dueDate', 'studentIds', 'completedStudentIds', 'parentIds', 'updatedAt'])) ||
+          (request.auth.uid in existing().studentIds &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['completedStudentIds', 'updatedAt']) &&
+            incoming().completedStudentIds.toSet().difference(existing().completedStudentIds.toSet()).hasOnly([request.auth.uid]) &&
+            existing().completedStudentIds.toSet().difference(incoming().completedStudentIds.toSet()).hasOnly([request.auth.uid]))
+        );
+      allow delete: if isSignedIn() && isValidId(homeworkId) && (
+        existing().teacherId == request.auth.uid || existing().managerId == request.auth.uid || isDeveloperAdmin()
+      );
+    }
+
+    match /attendance/{recordId} {
+      allow get: if isSignedIn() && isValidId(recordId) && (
+        isDeveloperAdmin() ||
+        existing().managerId == request.auth.uid ||
+        existing().teacherId == request.auth.uid ||
+        existing().studentId == request.auth.uid ||
+        request.auth.uid in existing().parentIds
+      );
+      allow list: if isSignedIn() && (
+        isDeveloperAdmin() ||
+        resource.data.managerId == request.auth.uid ||
+        resource.data.teacherId == request.auth.uid ||
+        resource.data.studentId == request.auth.uid ||
+        request.auth.uid in resource.data.parentIds
+      );
+      allow create: if isSignedIn() && isValidId(recordId) &&
+        (incoming().teacherId == request.auth.uid || incoming().managerId == request.auth.uid) &&
+        incoming().keys().hasAll(['courseId', 'classId', 'className', 'managerId', 'teacherId', 'teacherName', 'studentId', 'studentName', 'parentIds', 'date', 'status', 'note', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['courseId', 'classId', 'className', 'managerId', 'teacherId', 'teacherName', 'studentId', 'studentName', 'parentIds', 'date', 'status', 'note', 'createdAt', 'updatedAt']) &&
+        isValidAttendance(incoming());
+      allow update: if isSignedIn() && isValidId(recordId) &&
+        isValidAttendance(incoming()) &&
+        (existing().teacherId == request.auth.uid || existing().managerId == request.auth.uid) &&
+        incoming().studentId == existing().studentId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'parentIds', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(recordId) && (
+        existing().teacherId == request.auth.uid || existing().managerId == request.auth.uid || isDeveloperAdmin()
+      );
+    }
+
+    match /announcements/{announcementId} {
+      allow get: if isSignedIn() && isValidId(announcementId) && (
+        isDeveloperAdmin() ||
+        existing().managerId == request.auth.uid ||
+        existing().authorId == request.auth.uid ||
+        request.auth.uid in existing().studentIds ||
+        request.auth.uid in existing().parentIds ||
+        request.auth.uid in existing().teacherIds
+      );
+      allow list: if isSignedIn() && (
+        isDeveloperAdmin() ||
+        resource.data.managerId == request.auth.uid ||
+        resource.data.authorId == request.auth.uid ||
+        request.auth.uid in resource.data.studentIds ||
+        request.auth.uid in resource.data.parentIds ||
+        request.auth.uid in resource.data.teacherIds
+      );
+      allow create: if isSignedIn() && isValidId(announcementId) &&
+        (incoming().authorId == request.auth.uid || incoming().managerId == request.auth.uid) &&
+        incoming().keys().hasAll(['courseId', 'classId', 'className', 'managerId', 'authorId', 'authorName', 'title', 'body', 'studentIds', 'parentIds', 'teacherIds', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['courseId', 'classId', 'className', 'managerId', 'authorId', 'authorName', 'title', 'body', 'studentIds', 'parentIds', 'teacherIds', 'createdAt', 'updatedAt']) &&
+        isValidAnnouncement(incoming());
+      allow delete: if isSignedIn() && isValidId(announcementId) && (
+        existing().authorId == request.auth.uid || existing().managerId == request.auth.uid || isDeveloperAdmin()
+      );
+    }
+
+    match /scheduledExams/{examId} {
+      allow get: if isSignedIn() && isValidId(examId) && (
+        isDeveloperAdmin() ||
+        existing().managerId == request.auth.uid ||
+        existing().creatorId == request.auth.uid ||
+        request.auth.uid in existing().studentIds ||
+        request.auth.uid in existing().parentIds ||
+        request.auth.uid in existing().teacherIds
+      );
+      allow list: if isSignedIn() && (
+        isDeveloperAdmin() ||
+        resource.data.managerId == request.auth.uid ||
+        resource.data.creatorId == request.auth.uid ||
+        request.auth.uid in resource.data.studentIds ||
+        request.auth.uid in resource.data.parentIds ||
+        request.auth.uid in resource.data.teacherIds
+      );
+      allow create: if isSignedIn() && isValidId(examId) &&
+        (incoming().creatorId == request.auth.uid || incoming().managerId == request.auth.uid) &&
+        incoming().keys().hasAll(['courseId', 'classId', 'className', 'managerId', 'creatorId', 'publisher', 'bookletName', 'examType', 'examDate', 'examTime', 'studentIds', 'parentIds', 'teacherIds', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['courseId', 'classId', 'className', 'managerId', 'creatorId', 'publisher', 'bookletName', 'examType', 'examDate', 'examTime', 'studentIds', 'parentIds', 'teacherIds', 'createdAt', 'updatedAt']) &&
+        isValidScheduledExam(incoming());
+      allow delete: if isSignedIn() && isValidId(examId) && (
+        existing().creatorId == request.auth.uid || existing().managerId == request.auth.uid || isDeveloperAdmin()
+      );
     }
   }
 }

@@ -65,7 +65,9 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
+import com.example.model.StudentSummary
 import com.example.ui.components.NotificationBellButton
+import com.example.ui.theme.IceBlue
 import com.example.ui.theme.PureWhite
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -83,19 +85,27 @@ fun CourseManagerScreen(
     onToggleTeacher: (classId: String, teacherId: String) -> Unit,
     onRemoveStudent: (classId: String, studentId: String) -> Unit,
     onUploadBulkExam: (classId: String, publisher: String, booklet: String, date: String, type: String, nets: Map<String, Double>) -> Unit,
-    onOpenNotifications: () -> Unit
+    onOpenNotifications: () -> Unit,
+    onPublishAnnouncement: (classId: String, className: String, title: String, body: String, targets: List<StudentSummary>, teachers: List<String>) -> Unit = { _, _, _, _, _, _ -> },
+    onDeleteAnnouncement: (String) -> Unit = {},
+    onScheduleExam: (classId: String, className: String, publisher: String, booklet: String, type: String, date: String, time: String, targets: List<StudentSummary>, teachers: List<String>) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onDeleteScheduledExam: (String) -> Unit = {}
 ) {
     val clipboard = LocalClipboardManager.current
     var showCreateCourseDialog by remember { mutableStateOf(false) }
     var showCreateClassDialog by remember { mutableStateOf(false) }
+    val coursePaused = !state.globalConfig.coursePanelEnabled && !state.isDeveloperAdmin
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(PureWhite),
+            .background(IceBlue),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (coursePaused) {
+            item { CoursePausedNoticeCard() }
+        }
         when (tabIndex) {
             0 -> {
                 item {
@@ -233,6 +243,20 @@ fun CourseManagerScreen(
                                 }
                             }
                         }
+                    }
+
+                    // Eyotek Announcements & Exam Calendar
+                    item {
+                        CourseAnnouncementsAndCalendarSection(
+                            announcements = state.announcements,
+                            scheduledExams = state.scheduledExams,
+                            students = state.assignedStudents,
+                            teacherIds = state.teachers.map { it.id },
+                            onPublishAnnouncement = onPublishAnnouncement,
+                            onDeleteAnnouncement = onDeleteAnnouncement,
+                            onScheduleExam = onScheduleExam,
+                            onDeleteScheduledExam = onDeleteScheduledExam
+                        )
                     }
 
                     // Complete Course-Wide Student Leaderboard

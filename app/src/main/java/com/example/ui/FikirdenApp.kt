@@ -8,35 +8,48 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Assessment
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Class
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.Assessment
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Class
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,6 +65,7 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -66,12 +80,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -81,8 +99,10 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
 import com.example.core.AppNotificationHelper
 import com.example.core.AppUpdateManager
+import com.example.core.ExamReminderScheduler
 import com.example.core.UpdateCheckResult
 import com.example.data.AuthHelper
+import com.example.data.FikirdenExtensionsRepository
 import com.example.data.FikirdenRepository
 import com.example.model.UserRole
 import com.example.ui.components.NotificationsBottomSheet
@@ -91,14 +111,21 @@ import com.example.ui.components.UpdateAvailableDialog
 import com.example.ui.screens.AnimatedLogoSplashScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CourseManagerScreen
+import com.example.ui.screens.DeveloperAdminScreen
+import com.example.ui.screens.MaintenanceScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ParentScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.StudentDashboardScreen
 import com.example.ui.screens.StudentExamsScreen
-import com.example.ui.screens.StudentHomeScreen
 import com.example.ui.screens.StudentQuestionsScreen
 import com.example.ui.screens.StudentResourcesScreen
+import com.example.ui.screens.StudentSubjectsScreen
 import com.example.ui.screens.TeacherScreen
+import com.example.ui.theme.NavyDeep
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.SemanticColors
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
@@ -110,7 +137,8 @@ private data class NavTabItem(
     val label: String,
     val icon: ImageVector,
     val selectedIcon: ImageVector,
-    val testTag: String
+    val testTag: String,
+    val isCenterHighlight: Boolean = false
 )
 
 @Composable
@@ -170,6 +198,7 @@ fun FikirdenApp() {
                             val db = FirebaseFirestore.getInstance(dbId)
                             FikirdenViewModel(
                                 repository = FikirdenRepository(db),
+                                extensionsRepository = FikirdenExtensionsRepository(db),
                                 currentUserId = uid,
                                 initialEmail = user.email.orEmpty(),
                                 initialDisplayName = user.displayName.orEmpty()
@@ -228,6 +257,9 @@ private fun AuthenticatedShell(
     var bannerDismissedForTag by remember { mutableStateOf<String?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
+    var showDeveloperAdmin by remember { mutableStateOf(false) }
+    var showAiCoachOverlay by remember { mutableStateOf(false) }
+    var subjectsInitialTab by remember { mutableIntStateOf(0) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -240,6 +272,10 @@ private fun AuthenticatedShell(
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         AppNotificationHelper.ensureChannel(context)
+    }
+
+    LaunchedEffect(state.scheduledExams) {
+        ExamReminderScheduler.syncReminders(context, state.scheduledExams)
     }
 
     LaunchedEffect(state.latestIncomingNotification) {
@@ -285,6 +321,15 @@ private fun AuthenticatedShell(
         return
     }
 
+    // Full-screen Maintenance Mode gate for non-admin accounts
+    if (state.globalConfig.maintenanceMode && !state.isDeveloperAdmin) {
+        MaintenanceScreen(
+            message = state.globalConfig.maintenanceMessage,
+            onSignOut = onSignOut
+        )
+        return
+    }
+
     if (state.needsOnboarding || state.profile == null) {
         OnboardingScreen(
             initialName = state.profile?.displayName.orEmpty(),
@@ -305,20 +350,71 @@ private fun AuthenticatedShell(
         return
     }
 
-    val role = state.activeRole
-    var selectedTab by remember(role) { mutableIntStateOf(0) }
+    if (showDeveloperAdmin && state.isDeveloperAdmin) {
+        DeveloperAdminScreen(
+            state = state,
+            onBack = { showDeveloperAdmin = false },
+            onRefresh = viewModel::refreshAdminData,
+            onSaveConfig = viewModel::updateGlobalConfig,
+            onBroadcast = viewModel::sendAdminBroadcast
+        )
+        return
+    }
 
-    BackHandler(enabled = selectedTab != 0) {
-        selectedTab = 0
+    if (showAiCoachOverlay) {
+        BackHandler { showAiCoachOverlay = false }
+        Scaffold(
+            containerColor = PureWhite,
+            contentWindowInsets = WindowInsets.systemBars,
+            snackbarHost = { SnackbarHost(snackbarHostState) }
+        ) { pad ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(pad)
+            ) {
+                StudentQuestionsScreen(
+                    state = state,
+                    onSendChatMessage = { subject, text, atts ->
+                        viewModel.sendChatMessage(context, subject, text, atts)
+                    },
+                    onOpenThread = viewModel::openChatThread,
+                    onDeleteThread = viewModel::deleteChatThread,
+                    onClearChat = viewModel::clearChat,
+                    onGenerateQuiz = viewModel::generatePracticeQuiz,
+                    onSelectQuizAnswer = viewModel::selectQuizAnswer,
+                    onSubmitQuiz = viewModel::submitQuiz,
+                    onOpenNotifications = { showNotificationsSheet = true },
+                    onBack = { showAiCoachOverlay = false }
+                )
+            }
+        }
+        if (showNotificationsSheet) {
+            NotificationsBottomSheet(
+                notifications = state.notifications,
+                onMarkRead = viewModel::markNotificationRead,
+                onMarkAllRead = viewModel::markAllNotificationsRead,
+                onDismiss = { showNotificationsSheet = false }
+            )
+        }
+        return
+    }
+
+    val role = state.activeRole
+    val defaultTab = if (role == UserRole.STUDENT) 2 else 0
+    var selectedTab by remember(role) { mutableIntStateOf(defaultTab) }
+
+    BackHandler(enabled = selectedTab != defaultTab) {
+        selectedTab = defaultTab
     }
 
     val navItems = remember(role) {
         when (role) {
             UserRole.STUDENT -> listOf(
-                NavTabItem("Ana Sayfa", Icons.Outlined.Home, Icons.Filled.Home, "nav_student_home"),
-                NavTabItem("Denemeler", Icons.Outlined.Assessment, Icons.Filled.Assessment, "nav_student_exams"),
-                NavTabItem("AI Koç", Icons.Outlined.AutoAwesome, Icons.Filled.AutoAwesome, "nav_student_ai"),
-                NavTabItem("Kaynaklar", Icons.AutoMirrored.Outlined.MenuBook, Icons.AutoMirrored.Filled.MenuBook, "nav_student_resources"),
+                NavTabItem("Konular", Icons.AutoMirrored.Outlined.MenuBook, Icons.AutoMirrored.Filled.MenuBook, "nav_student_subjects"),
+                NavTabItem("Kaynaklar", Icons.AutoMirrored.Outlined.LibraryBooks, Icons.AutoMirrored.Filled.LibraryBooks, "nav_student_resources"),
+                NavTabItem("Ana Sayfa", Icons.Outlined.Home, Icons.Filled.Home, "nav_student_home", isCenterHighlight = true),
+                NavTabItem("İstatistikler", Icons.Outlined.Insights, Icons.Filled.Insights, "nav_student_stats"),
                 NavTabItem("Profil", Icons.Outlined.Person, Icons.Filled.Person, "nav_profile")
             )
             UserRole.PARENT -> listOf(
@@ -364,7 +460,6 @@ private fun AuthenticatedShell(
 
     val density = LocalDensity.current
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
-    val hideBottomBarForChatKeyboard = role == UserRole.STUDENT && selectedTab == 2 && isImeVisible
 
     BoxWithConstraints(
         modifier = Modifier
@@ -378,40 +473,51 @@ private fun AuthenticatedShell(
             contentWindowInsets = WindowInsets.systemBars,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (!useRail && !hideBottomBarForChatKeyboard) {
-                    Column {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 0.dp
-                        ) {
-                            navItems.forEachIndexed { idx, item ->
-                                val isSelected = selectedTab == idx
-                                NavigationBarItem(
-                                    selected = isSelected,
-                                    onClick = { selectedTab = idx },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (isSelected) item.selectedIcon else item.icon,
-                                            contentDescription = item.label
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = item.label,
-                                            maxLines = 1,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                    ),
-                                    modifier = Modifier.testTag(item.testTag)
-                                )
+                if (!useRail && !isImeVisible) {
+                    if (role == UserRole.STUDENT) {
+                        StudentCenterElevatedBottomBar(
+                            items = navItems,
+                            selectedIndex = selectedTab,
+                            onSelect = { idx ->
+                                if (idx == 0) subjectsInitialTab = 0
+                                selectedTab = idx
+                            }
+                        )
+                    } else {
+                        Column {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            NavigationBar(
+                                containerColor = PureWhite,
+                                tonalElevation = 0.dp
+                            ) {
+                                navItems.forEachIndexed { idx, item ->
+                                    val isSelected = selectedTab == idx
+                                    NavigationBarItem(
+                                        selected = isSelected,
+                                        onClick = { selectedTab = idx },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (isSelected) item.selectedIcon else item.icon,
+                                                contentDescription = item.label
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = item.label,
+                                                maxLines = 1,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = NavyDeep,
+                                            selectedTextColor = NavyDeep,
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                        ),
+                                        modifier = Modifier.testTag(item.testTag)
+                                    )
+                                }
                             }
                         }
                     }
@@ -425,7 +531,7 @@ private fun AuthenticatedShell(
                     .padding(innerPadding)
             ) {
                 if (useRail) {
-                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                    NavigationRail(containerColor = PureWhite) {
                         navItems.forEachIndexed { idx, item ->
                             val isSelected = selectedTab == idx
                             NavigationRailItem(
@@ -444,8 +550,8 @@ private fun AuthenticatedShell(
                                     )
                                 },
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    selectedIconColor = NavyDeep,
+                                    selectedTextColor = NavyDeep,
                                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     indicatorColor = MaterialTheme.colorScheme.primaryContainer
@@ -460,6 +566,24 @@ private fun AuthenticatedShell(
                         .weight(1f)
                         .fillMaxSize()
                 ) {
+                    // Subtle reminder banner when developer admin is inspecting during Maintenance Mode
+                    if (state.globalConfig.maintenanceMode && state.isDeveloperAdmin) {
+                        Surface(
+                            color = SemanticColors.warningContainer(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showDeveloperAdmin = true }
+                        ) {
+                            Text(
+                                text = "Bakım Molası aktif — sadece geliştirici hesabı erişebilir (Yönetmek için dokunun)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SemanticColors.onWarningContainer(),
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+
                     if (availableUpdate != null && bannerDismissedForTag != availableUpdate.release.tagName) {
                         UpdateAvailableBanner(
                             release = availableUpdate.release,
@@ -476,36 +600,41 @@ private fun AuthenticatedShell(
                     ) {
                         when (role) {
                             UserRole.STUDENT -> when (selectedTab) {
-                                0 -> StudentHomeScreen(
+                                0 -> StudentSubjectsScreen(
                                     state = state,
-                                    onJoinCourse = viewModel::joinCourse,
-                                    onOpenQuestions = { selectedTab = 2 },
-                                    onOpenExams = { selectedTab = 1 },
-                                    onOpenResources = { selectedTab = 3 },
+                                    initialSubTab = subjectsInitialTab,
+                                    onToggleHomework = viewModel::toggleHomeworkCompleted,
+                                    onOpenAiCoach = { showAiCoachOverlay = true },
+                                    onOpenResources = { selectedTab = 1 },
                                     onOpenNotifications = { showNotificationsSheet = true }
                                 )
-                                1 -> StudentExamsScreen(
+                                1 -> StudentResourcesScreen(
+                                    state = state,
+                                    onAddBook = viewModel::addResourceBook,
+                                    onUpdateProgress = viewModel::updateBookProgress,
+                                    onOpenAiCoach = { showAiCoachOverlay = true },
+                                    onOpenNotifications = { showNotificationsSheet = true }
+                                )
+                                2 -> StudentDashboardScreen(
+                                    state = state,
+                                    onOpenAiCoach = { showAiCoachOverlay = true },
+                                    onOpenSubjects = {
+                                        subjectsInitialTab = 0
+                                        selectedTab = 0
+                                    },
+                                    onOpenCourseHub = {
+                                        subjectsInitialTab = 1
+                                        selectedTab = 0
+                                    },
+                                    onOpenResources = { selectedTab = 1 },
+                                    onOpenStats = { selectedTab = 3 },
+                                    onOpenProfile = { selectedTab = 4 },
+                                    onOpenNotifications = { showNotificationsSheet = true }
+                                )
+                                3 -> StudentExamsScreen(
                                     state = state,
                                     onAddExam = viewModel::addExam,
                                     onOpenNotifications = { showNotificationsSheet = true }
-                                )
-                                2 -> StudentQuestionsScreen(
-                                    state = state,
-                                    onSendChatMessage = { subject, text, atts ->
-                                        viewModel.sendChatMessage(context, subject, text, atts)
-                                    },
-                                    onOpenThread = viewModel::openChatThread,
-                                    onDeleteThread = viewModel::deleteChatThread,
-                                    onClearChat = viewModel::clearChat,
-                                    onGenerateQuiz = viewModel::generatePracticeQuiz,
-                                    onSelectQuizAnswer = viewModel::selectQuizAnswer,
-                                    onSubmitQuiz = viewModel::submitQuiz,
-                                    onOpenNotifications = { showNotificationsSheet = true }
-                                )
-                                3 -> StudentResourcesScreen(
-                                    state = state,
-                                    onAddBook = viewModel::addResourceBook,
-                                    onUpdateProgress = viewModel::updateBookProgress
                                 )
                                 else -> ProfileScreen(
                                     state = state,
@@ -517,7 +646,8 @@ private fun AuthenticatedShell(
                                     updateResult = updateResult,
                                     onCheckUpdate = { repo -> triggerUpdateCheck(repo) },
                                     onDownloadUpdate = handleDownloadUpdate,
-                                    onOpenRelease = handleOpenRelease
+                                    onOpenRelease = handleOpenRelease,
+                                    onOpenDeveloperAdmin = if (state.isDeveloperAdmin) ({ showDeveloperAdmin = true }) else null
                                 )
                             }
 
@@ -546,7 +676,8 @@ private fun AuthenticatedShell(
                                     updateResult = updateResult,
                                     onCheckUpdate = { repo -> triggerUpdateCheck(repo) },
                                     onDownloadUpdate = handleDownloadUpdate,
-                                    onOpenRelease = handleOpenRelease
+                                    onOpenRelease = handleOpenRelease,
+                                    onOpenDeveloperAdmin = if (state.isDeveloperAdmin) ({ showDeveloperAdmin = true }) else null
                                 )
                             }
 
@@ -559,14 +690,28 @@ private fun AuthenticatedShell(
                                         selectedTab = 1
                                     },
                                     onJoinCourseAsTeacher = viewModel::joinCourseAsTeacher,
-                                    onOpenNotifications = { showNotificationsSheet = true }
+                                    onOpenNotifications = { showNotificationsSheet = true },
+                                    onAssignHomework = viewModel::assignHomework,
+                                    onDeleteHomework = viewModel::deleteHomework,
+                                    onSaveAttendance = viewModel::saveAttendanceBatch,
+                                    onPublishAnnouncement = viewModel::publishAnnouncement,
+                                    onDeleteAnnouncement = viewModel::deleteAnnouncement,
+                                    onScheduleExam = viewModel::scheduleMockExam,
+                                    onDeleteScheduledExam = viewModel::deleteScheduledExam
                                 )
                                 1 -> TeacherScreen(
                                     state = state,
                                     showAnalysisTab = true,
                                     onSelectStudent = viewModel::selectTeacherStudent,
                                     onJoinCourseAsTeacher = viewModel::joinCourseAsTeacher,
-                                    onOpenNotifications = { showNotificationsSheet = true }
+                                    onOpenNotifications = { showNotificationsSheet = true },
+                                    onAssignHomework = viewModel::assignHomework,
+                                    onDeleteHomework = viewModel::deleteHomework,
+                                    onSaveAttendance = viewModel::saveAttendanceBatch,
+                                    onPublishAnnouncement = viewModel::publishAnnouncement,
+                                    onDeleteAnnouncement = viewModel::deleteAnnouncement,
+                                    onScheduleExam = viewModel::scheduleMockExam,
+                                    onDeleteScheduledExam = viewModel::deleteScheduledExam
                                 )
                                 else -> ProfileScreen(
                                     state = state,
@@ -578,7 +723,8 @@ private fun AuthenticatedShell(
                                     updateResult = updateResult,
                                     onCheckUpdate = { repo -> triggerUpdateCheck(repo) },
                                     onDownloadUpdate = handleDownloadUpdate,
-                                    onOpenRelease = handleOpenRelease
+                                    onOpenRelease = handleOpenRelease,
+                                    onOpenDeveloperAdmin = if (state.isDeveloperAdmin) ({ showDeveloperAdmin = true }) else null
                                 )
                             }
 
@@ -593,7 +739,11 @@ private fun AuthenticatedShell(
                                     onToggleTeacher = viewModel::toggleTeacherInClass,
                                     onRemoveStudent = viewModel::removeStudentFromClass,
                                     onUploadBulkExam = viewModel::uploadBulkExam,
-                                    onOpenNotifications = { showNotificationsSheet = true }
+                                    onOpenNotifications = { showNotificationsSheet = true },
+                                    onPublishAnnouncement = viewModel::publishAnnouncement,
+                                    onDeleteAnnouncement = viewModel::deleteAnnouncement,
+                                    onScheduleExam = viewModel::scheduleMockExam,
+                                    onDeleteScheduledExam = viewModel::deleteScheduledExam
                                 )
                                 else -> ProfileScreen(
                                     state = state,
@@ -605,7 +755,8 @@ private fun AuthenticatedShell(
                                     updateResult = updateResult,
                                     onCheckUpdate = { repo -> triggerUpdateCheck(repo) },
                                     onDownloadUpdate = handleDownloadUpdate,
-                                    onOpenRelease = handleOpenRelease
+                                    onOpenRelease = handleOpenRelease,
+                                    onOpenDeveloperAdmin = if (state.isDeveloperAdmin) ({ showDeveloperAdmin = true }) else null
                                 )
                             }
                         }
@@ -632,5 +783,110 @@ private fun AuthenticatedShell(
             onMarkAllRead = viewModel::markAllNotificationsRead,
             onDismiss = { showNotificationsSheet = false }
         )
+    }
+}
+
+@Composable
+private fun StudentCenterElevatedBottomBar(
+    items: List<NavTabItem>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit
+) {
+    Surface(
+        color = PureWhite,
+        shadowElevation = 6.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.navigationBarsPadding()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(68.dp)
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items.forEachIndexed { idx, item ->
+                    val isSelected = selectedIndex == idx
+                    if (item.isCenterHighlight) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .fillMaxHeight()
+                                .clickable { onSelect(idx) }
+                                .testTag(item.testTag)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isSelected) NavyDeep else RoyalBlue,
+                                border = BorderStroke(3.dp, PureWhite),
+                                modifier = Modifier
+                                    .offset(y = (-8).dp)
+                                    .size(48.dp)
+                                    .shadow(6.dp, CircleShape)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (isSelected) item.selectedIcon else item.icon,
+                                        contentDescription = item.label,
+                                        tint = PureWhite,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = item.label,
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) NavyDeep else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.offset(y = (-6).dp)
+                            )
+                        }
+                    } else {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clickable { onSelect(idx) }
+                                .testTag(item.testTag)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .background(
+                                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                        shape = RoundedCornerShape(999.dp)
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isSelected) item.selectedIcon else item.icon,
+                                    contentDescription = item.label,
+                                    tint = if (isSelected) NavyDeep else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Text(
+                                text = item.label,
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) NavyDeep else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

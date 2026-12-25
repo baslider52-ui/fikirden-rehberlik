@@ -39,6 +39,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.AttachFile
@@ -113,7 +114,8 @@ fun StudentQuestionsScreen(
     onGenerateQuiz: (subject: String) -> Unit,
     onSelectQuizAnswer: (questionIndex: Int, optionIndex: Int) -> Unit,
     onSubmitQuiz: () -> Unit,
-    onOpenNotifications: () -> Unit
+    onOpenNotifications: () -> Unit,
+    onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var activeSubTab by remember { mutableIntStateOf(0) } // 0 = AI Koç Sohbet, 1 = Alıştırma Testi
@@ -189,9 +191,21 @@ fun StudentQuestionsScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
+                    if (onBack != null) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("ai_coach_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Geri",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .size(40.dp)
@@ -291,6 +305,35 @@ fun StudentQuestionsScreen(
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        if (!state.globalConfig.aiEnabled && !state.isDeveloperAdmin) {
+            Surface(
+                color = SemanticColors.warningContainer(),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, SemanticColors.warningContent().copy(alpha = 0.25f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("ai_paused_notice")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "AI Koç geçici olarak durduruldu",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = SemanticColors.onWarningContainer()
+                    )
+                    Text(
+                        text = "Bakım tamamlandığında sohbet ve alıştırma testleri tekrar açılacaktır.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SemanticColors.onWarningContainer()
+                    )
+                }
+            }
+        }
 
         if (activeSubTab == 0) {
             if (state.chatMessages.isEmpty()) {
