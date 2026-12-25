@@ -195,6 +195,7 @@ jobs:
           fi
 
       - name: Restore debug keystore
+        id: debug_keystore
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
@@ -207,7 +208,8 @@ jobs:
           fi
 
           if [ ! -s "debug.keystore" ]; then
-            echo "::warning::debug.keystore not found or invalid. Generating temporary debug key (Google Sign-In SHA-1 may not match)."
+            echo "::notice::debug.keystore repoda olmadığı için birim testleri ve yedek debug derlemesi için geçici anahtar üretiliyor."
+            rm -f debug.keystore
             keytool -genkeypair \
               -keystore debug.keystore \
               -storepass android \
@@ -226,8 +228,17 @@ jobs:
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
             echo "Decoding app/google-services.json from GitHub Secret..."
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | LC_ALL=C sed '1s/^\xef\xbb\xbf//' | tr -d '\r\n ' | base64 --decode > app/google-services.json
-            echo "has_firebase=true" >> "$GITHUB_OUTPUT"
+            if printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | LC_ALL=C sed '1s/^\xef\xbb\xbf//' | tr -d '\r\n ' | base64 --decode > app/google-services.json.tmp 2>/dev/null \
+              && [ -s app/google-services.json.tmp ] \
+              && python3 -c "import json; json.load(open('app/google-services.json.tmp', encoding='utf-8'))" 2>/dev/null; then
+              mv -f app/google-services.json.tmp app/google-services.json
+              echo "has_firebase=true" >> "$GITHUB_OUTPUT"
+              echo "google-services.json successfully decoded and verified."
+            else
+              rm -f app/google-services.json.tmp
+              echo "has_firebase=invalid" >> "$GITHUB_OUTPUT"
+              echo "::warning::GOOGLE_SERVICES_JSON_BASE64 geçerli bir JSON/base64 değil. Secret değerini kontrol edin."
+            fi
           elif [ -f "app/google-services.json" ]; then
             echo "Using app/google-services.json from repository."
             echo "has_firebase=true" >> "$GITHUB_OUTPUT"
@@ -251,7 +262,12 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: ${{ steps.gradle_setup.outputs.gradle_cmd }} :app:testDebugUnitTest --stacktrace --no-daemon
+        id: unit_tests
+        env:
+          GRADLE_CMD: ${{ steps.gradle_setup.outputs.gradle_cmd }}
+        run: |
+          set -o pipefail
+          "$GRADLE_CMD" :app:testDebugUnitTest --stacktrace --no-daemon 2>&1 | tee /tmp/gradle-test.log
 
       - name: Decode release keystore
         id: release_keystore
@@ -260,32 +276,61 @@ jobs:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
         run: |
-          printf '%s' "$RELEASE_KEYSTORE_BASE64" | LC_ALL=C sed '1s/^\xef\xbb\xbf//' | tr -d '\r\n ' | base64 --decode > my-upload-key.jks
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | LC_ALL=C sed '1s/^\xef\xbb\xbf//' | tr -d '\r\n ' | base64 --decode > my-upload-key.jks 2>/dev/null || rm -f my-upload-key.jks
           if [ ! -s my-upload-key.jks ]; then
-            echo "::error::Decoded my-upload-key.jks is empty. Check RELEASE_KEYSTORE_BASE64 secret."
+            echo "::error::Decoded my-upload-key.jks is empty or invalid base64. Check RELEASE_KEYSTORE_BASE64 secret."
             exit 1
           fi
-          FINGERPRINTS=$(keytool -list -v -keystore my-upload-key.jks -alias upload -storepass "$STORE_PASSWORD" 2>/dev/null || true)
-          REL_SHA1=$(printf '%s\n' "$FINGERPRINTS" | grep -m1 'SHA1:' | sed 's/.*SHA1:[[:space:]]*//' | tr -d '\r')
-          REL_SHA256=$(printf '%s\n' "$FINGERPRINTS" | grep -m1 'SHA256:' | sed 's/.*SHA256:[[:space:]]*//' | tr -d '\r')
+          FINGERPRINTS=$(LC_ALL=C keytool -list -v -keystore my-upload-key.jks -alias upload -storepass "$STORE_PASSWORD" 2>/dev/null || true)
+          if [ -z "$FINGERPRINTS" ]; then
+            FINGERPRINTS=$(LC_ALL=C keytool -list -v -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" 2>/dev/null || true)
+          fi
+          REL_SHA1=$(printf '%s\n' "$FINGERPRINTS" | sed -n 's/.*SHA1:[[:space:]]*\([0-9A-Fa-f:]*\).*/\1/p' | head -n 1 | tr -d '\r')
+          REL_SHA256=$(printf '%s\n' "$FINGERPRINTS" | sed -n 's/.*SHA256:[[:space:]]*\([0-9A-Fa-f:]*\).*/\1/p' | head -n 1 | tr -d '\r')
           if [ -n "$REL_SHA1" ]; then
             echo "sha1=${REL_SHA1}" >> "$GITHUB_OUTPUT"
           fi
           if [ -n "$REL_SHA256" ]; then
             echo "sha256=${REL_SHA256}" >> "$GITHUB_OUTPUT"
           fi
+          if [ -z "$REL_SHA1" ]; then
+            echo "::warning::Release keystore parmak izi okunamadı (STORE_PASSWORD veya alias 'upload' bilgisini kontrol edin)."
+          fi
 
       - name: Build Release APK
+        id: build_release
         if: steps.check_secrets.outputs.has_release == 'true'
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ${{ steps.gradle_setup.outputs.gradle_cmd }} :app:assembleRelease -PappVersionName="${{ steps.app_ver.outputs.version_name }}" -PappVersionCode="${{ steps.app_ver.outputs.version_code }}" -PgithubReleasesRepo="${{ github.repository }}" --stacktrace --no-daemon
+          GRADLE_CMD: ${{ steps.gradle_setup.outputs.gradle_cmd }}
+          VER_NAME: ${{ steps.app_ver.outputs.version_name }}
+          VER_CODE: ${{ steps.app_ver.outputs.version_code }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -o pipefail
+          "$GRADLE_CMD" :app:assembleRelease \
+            -PappVersionName="$VER_NAME" \
+            -PappVersionCode="$VER_CODE" \
+            -PgithubReleasesRepo="$GH_REPO" \
+            --stacktrace --no-daemon 2>&1 | tee /tmp/gradle-build.log
 
       - name: Build Debug APK (fallback when release secrets are absent)
+        id: build_debug
         if: steps.check_secrets.outputs.has_release != 'true'
-        run: ${{ steps.gradle_setup.outputs.gradle_cmd }} :app:assembleDebug -PappVersionName="${{ steps.app_ver.outputs.version_name }}" -PappVersionCode="${{ steps.app_ver.outputs.version_code }}" -PgithubReleasesRepo="${{ github.repository }}" --stacktrace --no-daemon
+        env:
+          GRADLE_CMD: ${{ steps.gradle_setup.outputs.gradle_cmd }}
+          VER_NAME: ${{ steps.app_ver.outputs.version_name }}
+          VER_CODE: ${{ steps.app_ver.outputs.version_code }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -o pipefail
+          "$GRADLE_CMD" :app:assembleDebug \
+            -PappVersionName="$VER_NAME" \
+            -PappVersionCode="$VER_CODE" \
+            -PgithubReleasesRepo="$GH_REPO" \
+            --stacktrace --no-daemon 2>&1 | tee /tmp/gradle-build.log
 
       - name: Package single versioned APK
         id: package_apk
@@ -370,6 +415,12 @@ jobs:
           REL_SHA256: ${{ steps.release_keystore.outputs.sha256 }}
           APK_NAME: ${{ steps.package_apk.outputs.apk_name }}
           APK_VARIANT: ${{ steps.package_apk.outputs.apk_variant }}
+          OUTCOME_DEBUG_KS: ${{ steps.debug_keystore.outcome }}
+          OUTCOME_TESTS: ${{ steps.unit_tests.outcome }}
+          OUTCOME_REL_KS: ${{ steps.release_keystore.outcome }}
+          OUTCOME_BUILD_REL: ${{ steps.build_release.outcome }}
+          OUTCOME_BUILD_DBG: ${{ steps.build_debug.outcome }}
+          OUTCOME_PACKAGE: ${{ steps.package_apk.outcome }}
           RELEASE_OUTCOME: ${{ steps.publish_release.outcome }}
         run: |
           {
@@ -382,6 +433,8 @@ jobs:
             echo "- **Derleyici:** \`${GRADLE_CMD:-çalıştırılmadı}\`"
             if [ "$HAS_FIREBASE" = "true" ]; then
               echo "- **Firebase (google-services.json):** Mevcut"
+            elif [ "$HAS_FIREBASE" = "invalid" ]; then
+              echo "- **Firebase (google-services.json):** Geçersiz — GitHub Secrets'taki \`GOOGLE_SERVICES_JSON_BASE64\` değerini kontrol edin"
             else
               echo "- **Firebase (google-services.json):** Eksik — Google ile giriş ve bulut verilerinin çalışması için GitHub Secrets'a \`GOOGLE_SERVICES_JSON_BASE64\` ekleyin"
             fi
@@ -391,6 +444,7 @@ jobs:
             if [ -n "$REL_SHA256" ]; then
               echo "- **Release SHA-256 (Firebase Console için):** \`${REL_SHA256}\`"
             fi
+            echo "- **Adım Durumları:** debug-key=\`${OUTCOME_DEBUG_KS:-?}\`, testler=\`${OUTCOME_TESTS:-?}\`, release-key=\`${OUTCOME_REL_KS:-?}\`, release-apk=\`${OUTCOME_BUILD_REL:-?}\`, debug-apk=\`${OUTCOME_BUILD_DBG:-?}\`, paket=\`${OUTCOME_PACKAGE:-?}\`"
             if [ -n "$APK_NAME" ] && [ -s "release-apks/${APK_NAME}" ]; then
               if [ "$APK_VARIANT" = "release" ]; then
                 echo "- **APK:** Hazır (\`${APK_NAME}\`, imzalı sürüm)"
@@ -398,7 +452,20 @@ jobs:
                 echo "- **APK:** Hazır (\`${APK_NAME}\`, release secret eksik olduğu için test imzasıyla üretildi)"
               fi
             else
-              echo "- **APK:** Oluşturulamadı (kırmızı adımın içine girip hata satırına bakın)"
+              echo "- **APK:** Oluşturulamadı"
+              if [ "$OUTCOME_TESTS" = "failure" ] && [ -s /tmp/gradle-test.log ]; then
+                echo ""
+                echo "#### Test Hata Özeti"
+                echo '```text'
+                tail -n 30 /tmp/gradle-test.log
+                echo '```'
+              elif { [ "$OUTCOME_BUILD_REL" = "failure" ] || [ "$OUTCOME_BUILD_DBG" = "failure" ]; } && [ -s /tmp/gradle-build.log ]; then
+                echo ""
+                echo "#### Derleme Hata Özeti"
+                echo '```text'
+                tail -n 30 /tmp/gradle-build.log
+                echo '```'
+              fi
             fi
             if [ "$RELEASE_OUTCOME" = "success" ]; then
               echo "- **GitHub Sürümü (Release):** \`${VER_TAG}\` sürümü tek APK (\`${APK_NAME}\`) ile **Releases** sekmesinde yayınlandı"
