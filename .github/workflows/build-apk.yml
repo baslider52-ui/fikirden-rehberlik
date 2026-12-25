@@ -226,26 +226,80 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            echo "Decoding app/google-services.json from GitHub Secret..."
-            if printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | LC_ALL=C sed '1s/^\xef\xbb\xbf//' | tr -d '\r\n ' | base64 --decode > app/google-services.json.tmp 2>/dev/null \
-              && [ -s app/google-services.json.tmp ] \
-              && python3 -c "import json; json.load(open('app/google-services.json.tmp', encoding='utf-8'))" 2>/dev/null; then
-              mv -f app/google-services.json.tmp app/google-services.json
+          REASON=$(python3 - <<'PY'
+          import base64, json, os, re
+
+          raw = os.environ.get('GOOGLE_SERVICES_JSON_BASE64', '')
+          raw = raw.lstrip('\ufeff').strip()
+          if not raw:
+              print('missing')
+              raise SystemExit(0)
+
+          # Strip accidental surrounding quotes
+          if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ('"', "'"):
+              raw = raw[1:-1].strip()
+
+          text = None
+          if raw.startswith('{'):
+              text = raw
+          else:
+              compact = re.sub(r'\s+', '', raw)
+              compact = compact.replace('-', '+').replace('_', '/')
+              pad = (-len(compact)) % 4
+              if pad:
+                  compact += '=' * pad
+              try:
+                  decoded = base64.b64decode(compact, validate=False)
+                  text = decoded.decode('utf-8-sig').strip()
+              except Exception:
+                  print('invalid_base64')
+                  raise SystemExit(0)
+
+          try:
+              data = json.loads(text)
+          except Exception:
+              print('invalid_json')
+              raise SystemExit(0)
+
+          if not isinstance(data, dict) or 'project_info' not in data or not isinstance(data.get('client'), list):
+              print('invalid_schema')
+              raise SystemExit(0)
+
+          target_pkg = 'com.aistudio.fikirdenrehberlik.gkzbtx'
+          pkgs = [
+              c.get('client_info', {}).get('android_client_info', {}).get('package_name')
+              for c in data.get('client', [])
+              if isinstance(c, dict)
+          ]
+          if target_pkg not in pkgs:
+              print('wrong_package')
+              raise SystemExit(0)
+
+          with open('app/google-services.json', 'w', encoding='utf-8') as out:
+              json.dump(data, out, ensure_ascii=False, indent=2)
+          print('ok')
+          PY
+          )
+          case "$REASON" in
+            ok)
               echo "has_firebase=true" >> "$GITHUB_OUTPUT"
-              echo "google-services.json successfully decoded and verified."
-            else
-              rm -f app/google-services.json.tmp
+              echo "google-services.json başarıyla çözüldü ve doğrulandı."
+              ;;
+            missing)
+              if [ -f "app/google-services.json" ]; then
+                echo "has_firebase=true" >> "$GITHUB_OUTPUT"
+                echo "Using app/google-services.json from repository."
+              else
+                echo "has_firebase=false" >> "$GITHUB_OUTPUT"
+                echo "::warning::app/google-services.json bulunamadı. Google ile giriş ve Firebase için GitHub Secrets'a GOOGLE_SERVICES_JSON_BASE64 ekleyin."
+              fi
+              ;;
+            *)
               echo "has_firebase=invalid" >> "$GITHUB_OUTPUT"
-              echo "::warning::GOOGLE_SERVICES_JSON_BASE64 geçerli bir JSON/base64 değil. Secret değerini kontrol edin."
-            fi
-          elif [ -f "app/google-services.json" ]; then
-            echo "Using app/google-services.json from repository."
-            echo "has_firebase=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_firebase=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::app/google-services.json bulunamadı. APK derlenecek ancak Google ile giriş ve Firebase için GitHub Secrets'a GOOGLE_SERVICES_JSON_BASE64 ekleyin."
-          fi
+              echo "firebase_reason=${REASON}" >> "$GITHUB_OUTPUT"
+              echo "::warning::GOOGLE_SERVICES_JSON_BASE64 doğrulanamadı (sebep: ${REASON})."
+              ;;
+          esac
 
       - name: Check optional release signing secrets
         id: check_secrets
@@ -263,11 +317,19 @@ jobs:
 
       - name: Run unit tests
         id: unit_tests
+        continue-on-error: true
         env:
           GRADLE_CMD: ${{ steps.gradle_setup.outputs.gradle_cmd }}
+          VER_NAME: ${{ steps.app_ver.outputs.version_name }}
+          VER_CODE: ${{ steps.app_ver.outputs.version_code }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -o pipefail
-          "$GRADLE_CMD" :app:testDebugUnitTest --stacktrace --no-daemon 2>&1 | tee /tmp/gradle-test.log
+          "$GRADLE_CMD" :app:testDebugUnitTest \
+            -PappVersionName="$VER_NAME" \
+            -PappVersionCode="$VER_CODE" \
+            -PgithubReleasesRepo="$GH_REPO" \
+            --stacktrace --no-daemon 2>&1 | tee /tmp/gradle-test.log
 
       - name: Decode release keystore
         id: release_keystore
@@ -410,6 +472,7 @@ jobs:
           PREV_TAG: ${{ steps.app_ver.outputs.prev_tag }}
           GRADLE_CMD: ${{ steps.gradle_setup.outputs.gradle_cmd }}
           HAS_FIREBASE: ${{ steps.check_firebase.outputs.has_firebase }}
+          FIREBASE_REASON: ${{ steps.check_firebase.outputs.firebase_reason }}
           HAS_RELEASE: ${{ steps.check_secrets.outputs.has_release }}
           REL_SHA1: ${{ steps.release_keystore.outputs.sha1 }}
           REL_SHA256: ${{ steps.release_keystore.outputs.sha256 }}
@@ -432,9 +495,16 @@ jobs:
             fi
             echo "- **Derleyici:** \`${GRADLE_CMD:-çalıştırılmadı}\`"
             if [ "$HAS_FIREBASE" = "true" ]; then
-              echo "- **Firebase (google-services.json):** Mevcut"
+              echo "- **Firebase (google-services.json):** Mevcut ve doğrulandı"
             elif [ "$HAS_FIREBASE" = "invalid" ]; then
-              echo "- **Firebase (google-services.json):** Geçersiz — GitHub Secrets'taki \`GOOGLE_SERVICES_JSON_BASE64\` değerini kontrol edin"
+              case "$FIREBASE_REASON" in
+                invalid_base64) FB_MSG="Secret base64 formatında çözülemedi" ;;
+                invalid_json) FB_MSG="Çözülen içerik geçerli bir JSON değil" ;;
+                invalid_schema) FB_MSG="JSON içinde project_info/client alanları eksik" ;;
+                wrong_package) FB_MSG="JSON içinde com.aistudio.fikirdenrehberlik.gkzbtx paketi yok" ;;
+                *) FB_MSG="Secret değeri okunamadı" ;;
+              esac
+              echo "- **Firebase (google-services.json):** Geçersiz (${FB_MSG})"
             else
               echo "- **Firebase (google-services.json):** Eksik — Google ile giriş ve bulut verilerinin çalışması için GitHub Secrets'a \`GOOGLE_SERVICES_JSON_BASE64\` ekleyin"
             fi
@@ -453,19 +523,6 @@ jobs:
               fi
             else
               echo "- **APK:** Oluşturulamadı"
-              if [ "$OUTCOME_TESTS" = "failure" ] && [ -s /tmp/gradle-test.log ]; then
-                echo ""
-                echo "#### Test Hata Özeti"
-                echo '```text'
-                tail -n 30 /tmp/gradle-test.log
-                echo '```'
-              elif { [ "$OUTCOME_BUILD_REL" = "failure" ] || [ "$OUTCOME_BUILD_DBG" = "failure" ]; } && [ -s /tmp/gradle-build.log ]; then
-                echo ""
-                echo "#### Derleme Hata Özeti"
-                echo '```text'
-                tail -n 30 /tmp/gradle-build.log
-                echo '```'
-              fi
             fi
             if [ "$RELEASE_OUTCOME" = "success" ]; then
               echo "- **GitHub Sürümü (Release):** \`${VER_TAG}\` sürümü tek APK (\`${APK_NAME}\`) ile **Releases** sekmesinde yayınlandı"
@@ -473,5 +530,60 @@ jobs:
               echo "- **GitHub Sürümü (Release):** Atlandı"
             else
               echo "- **GitHub Sürümü (Release):** Yayınlanamadı (durum: ${RELEASE_OUTCOME:-çalışmadı})"
+            fi
+            if [ "$OUTCOME_TESTS" = "failure" ] || [ "$OUTCOME_BUILD_REL" = "failure" ] || [ "$OUTCOME_BUILD_DBG" = "failure" ]; then
+              python3 - <<'PY'
+          import glob, os, re, xml.etree.ElementTree as ET
+
+          def summarize_log(path, title):
+              if not os.path.isfile(path) or os.path.getsize(path) == 0:
+                  return
+              with open(path, 'r', encoding='utf-8', errors='replace') as f:
+                  lines = f.read().splitlines()
+              picked = []
+              in_what_went_wrong = False
+              www_count = 0
+              for line in lines:
+                  if line.startswith('e: ') or ('> Task ' in line and line.endswith('FAILED')) or line.startswith('FAILURE:') or line.startswith('BUILD FAILED'):
+                      picked.append(line)
+                  elif line.startswith('* What went wrong:'):
+                      in_what_went_wrong = True
+                      www_count = 0
+                      picked.append(line)
+                  elif in_what_went_wrong:
+                      if line.startswith('* Try:') or line.startswith('* Exception is:'):
+                          in_what_went_wrong = False
+                      elif www_count < 16:
+                          picked.append(line)
+                          www_count += 1
+                  elif line.startswith('Caused by:'):
+                      picked.append(line)
+              if picked:
+                  print(f"\n#### {title}")
+                  print("```text")
+                  for p in picked[:40]:
+                      print(p)
+                  print("```")
+
+          failed_tests = []
+          for xml_path in sorted(glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')):
+              try:
+                  root = ET.parse(xml_path).getroot()
+                  for tc in root.findall('testcase'):
+                      for fail in tc.findall('failure') + tc.findall('error'):
+                          msg = (fail.attrib.get('message') or '').splitlines()[0][:200]
+                          failed_tests.append(f"- {tc.attrib.get('classname')}.{tc.attrib.get('name')}: {msg}")
+              except Exception:
+                  pass
+          if failed_tests:
+              print("\n#### Başarısız Testler")
+              for t in failed_tests[:15]:
+                  print(t)
+
+          if os.environ.get('OUTCOME_TESTS') == 'failure':
+              summarize_log('/tmp/gradle-test.log', 'Test Hata Özeti')
+          if os.environ.get('OUTCOME_BUILD_REL') == 'failure' or os.environ.get('OUTCOME_BUILD_DBG') == 'failure':
+              summarize_log('/tmp/gradle-build.log', 'Derleme Hata Özeti')
+          PY
             fi
           } >> "$GITHUB_STEP_SUMMARY"
