@@ -257,7 +257,7 @@ fun StudentHomeScreen(
                                     label = { Text("Tümü") }
                                 )
                             }
-                            items(subjects.take(6)) { sub ->
+                            items(subjects, key = { it.name }) { sub ->
                                 FilterChip(
                                     selected = selectedSubjectFilter == sub.shortName,
                                     onClick = { selectedSubjectFilter = sub.shortName },
@@ -266,17 +266,21 @@ fun StudentHomeScreen(
                             }
                         }
 
-                        val chartValues = sortedExams.map { exam ->
-                            if (selectedSubjectFilter == "Tümü") {
-                                exam.totalNet
-                            } else {
-                                exam.subjectResults.firstOrNull {
-                                    it.subject.contains(selectedSubjectFilter, ignoreCase = true)
-                                }?.net ?: 0.0
+                        val chartValues = remember(sortedExams, selectedSubjectFilter) {
+                            sortedExams.map { exam ->
+                                if (selectedSubjectFilter == "Tümü") {
+                                    exam.totalNet
+                                } else {
+                                    exam.subjectResults.firstOrNull {
+                                        it.subject.contains(selectedSubjectFilter, ignoreCase = true)
+                                    }?.net ?: 0.0
+                                }
                             }
                         }
-                        val chartLabels = sortedExams.mapIndexed { idx, exam ->
-                            exam.examDate.take(5).ifBlank { "D${idx + 1}" }
+                        val chartLabels = remember(sortedExams) {
+                            sortedExams.mapIndexed { idx, exam ->
+                                exam.examDate.take(5).ifBlank { "D${idx + 1}" }
+                            }
                         }
 
                         NetTrendChart(labels = chartLabels, values = chartValues)
@@ -306,7 +310,7 @@ fun StudentHomeScreen(
 
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(subjects) { sub ->
+                    items(subjects, key = { it.name }) { sub ->
                         val bookMatch = state.books.filter {
                             it.subject.contains(sub.shortName, ignoreCase = true)
                         }
@@ -493,7 +497,7 @@ fun StudentHomeScreen(
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = "%${(b.progressFraction * 100).toInt()}",
+                                        text = "%${kotlin.math.round(b.progressFraction * 100).toInt()}",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -669,7 +673,7 @@ fun StudentHomeScreen(
                         )
                     }
 
-                    items(state.rankings) { ranked ->
+                    items(state.rankings, key = { it.studentId }) { ranked ->
                         val isMe = ranked.studentId == profile?.userId
                         Card(
                             modifier = Modifier.fillMaxWidth(),

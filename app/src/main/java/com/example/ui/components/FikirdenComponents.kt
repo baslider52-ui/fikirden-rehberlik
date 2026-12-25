@@ -27,8 +27,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -164,9 +169,10 @@ fun NetTrendChart(
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        val minVal = (values.minOrNull() ?: 0.0) - 6.0
-        val maxVal = (values.maxOrNull() ?: 10.0) + 6.0
-        val safeRange = (maxVal - minVal).coerceAtLeast(1.0)
+        val minVal = remember(values) { (values.minOrNull() ?: 0.0) - 6.0 }
+        val maxVal = remember(values) { (values.maxOrNull() ?: 10.0) + 6.0 }
+        val safeRange = remember(minVal, maxVal) { (maxVal - minVal).coerceAtLeast(1.0) }
+        val dash = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f) }
         val dotRingColor = MaterialTheme.colorScheme.surface
 
         Box(
@@ -181,7 +187,6 @@ fun NetTrendChart(
             ) {
                 val w = size.width
                 val h = size.height
-                val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
 
                 repeat(4) { i ->
                     val y = h * (i / 3f)
@@ -320,8 +325,10 @@ fun QrCodeImage(
     payload: String,
     modifier: Modifier = Modifier
 ) {
-    val bitmap = remember(payload) {
-        QrHelper.generateQrBitmap(payload, sizePx = 512)
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = payload) {
+        value = withContext(Dispatchers.Default) {
+            QrHelper.generateQrBitmap(payload, sizePx = 512)
+        }
     }
     Box(
         modifier = modifier
@@ -331,14 +338,15 @@ fun QrCodeImage(
             .padding(14.dp),
         contentAlignment = Alignment.Center
     ) {
-        if (bitmap != null) {
+        val currentBitmap = bitmap
+        if (currentBitmap != null && !currentBitmap.isRecycled) {
             Image(
-                bitmap = bitmap.asImageBitmap(),
+                bitmap = currentBitmap.asImageBitmap(),
                 contentDescription = "Öğrenci veli bağlantı QR kodu",
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            Text("QR oluşturulamadı", style = MaterialTheme.typography.bodySmall, color = NavyDeep)
+            Text("QR hazırlanıyor...", style = MaterialTheme.typography.bodySmall, color = NavyDeep)
         }
     }
 }

@@ -416,6 +416,7 @@ fun AboutScreen(
                                                             onOpenRelease()
                                                         } else {
                                                             AppUpdateManager.openInBrowser(context, res.release.htmlUrl)
+                                                                .onFailure { localError = it.message ?: "Tarayıcı açılamadı." }
                                                         }
                                                     },
                                                     shape = RoundedCornerShape(10.dp)

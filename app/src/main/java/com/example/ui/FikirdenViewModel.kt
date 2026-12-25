@@ -106,6 +106,8 @@ class FikirdenViewModel(
     private var bulkExamsJob: Job? = null
     private var lastObservedRole: UserRole? = null
     private var lastObservedCourseId: String? = null
+    private var lastSharingSignature: String? = null
+    private var ownStudentSummary: StudentSummary? = null
     private var cachedTeacherExams: List<ExamSummary> = emptyList()
 
     init {
@@ -159,6 +161,8 @@ class FikirdenViewModel(
         classesJob?.cancel()
         bulkExamsJob?.cancel()
         lastObservedCourseId = null
+        lastSharingSignature = null
+        ownStudentSummary = null
         cachedTeacherExams = emptyList()
 
         when (profile.parsedRole) {
@@ -182,6 +186,20 @@ class FikirdenViewModel(
                     repository.observeOwnStudentSummary(currentUserId)
                         .catch { /* Non-fatal if summary not created yet */ }
                         .collect { summary ->
+                            ownStudentSummary = summary
+                            if (summary != null) {
+                                val sig = listOf(
+                                    summary.parentIds.sorted().joinToString(","),
+                                    summary.teacherIds.sorted().joinToString(","),
+                                    summary.courseId,
+                                    summary.classId,
+                                    summary.managerId
+                                ).joinToString("|")
+                                if (sig != lastSharingSignature) {
+                                    lastSharingSignature = sig
+                                    launch { repository.syncStudentSharingLinksToExams(summary) }
+                                }
+                            }
                             val ownRanking = if (summary != null && (summary.classRank > 0 || summary.courseRank > 0)) {
                                 listOf(
                                     RankedStudent(
@@ -342,7 +360,7 @@ class FikirdenViewModel(
     }
 
     private fun sortExamsChronologically(exams: List<ExamSummary>): List<ExamSummary> {
-        val formatter = SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR"))
+        val formatter = SimpleDateFormat("dd.MM.yyyy", Locale.forLanguageTag("tr-TR"))
         return exams.sortedWith(
             compareBy<ExamSummary>(
                 { runCatching { formatter.parse(it.examDate)?.time }.getOrNull() ?: Long.MAX_VALUE },
@@ -541,6 +559,7 @@ class FikirdenViewModel(
         val totalB = subjectResults.sumOf { it.blank }
         val totalNet = (subjectResults.sumOf { it.net } * 100.0).roundToInt() / 100.0
         val profile = _uiState.value.profile
+        val liveSummary = ownStudentSummary
         val exam = ExamSummary(
             id = UUID.randomUUID().toString(),
             studentId = profile?.userId ?: currentUserId,
@@ -548,7 +567,7 @@ class FikirdenViewModel(
             publisher = publisher.trim(),
             bookletName = bookletName.trim(),
             examDate = examDate.ifBlank {
-                SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR")).format(Date())
+                SimpleDateFormat("dd.MM.yyyy", Locale.forLanguageTag("tr-TR")).format(Date())
             },
             examType = examType,
             totalNet = totalNet,
@@ -557,9 +576,11 @@ class FikirdenViewModel(
             totalBlank = totalB,
             pdfAttachedName = pdfAttachedName,
             subjectResults = subjectResults,
-            courseId = profile?.courseId.orEmpty(),
-            classId = profile?.classId.orEmpty(),
-            parentIds = profile?.parentIds.orEmpty()
+            courseId = liveSummary?.courseId?.ifBlank { profile?.courseId.orEmpty() } ?: profile?.courseId.orEmpty(),
+            classId = liveSummary?.classId?.ifBlank { profile?.classId.orEmpty() } ?: profile?.classId.orEmpty(),
+            managerId = liveSummary?.managerId.orEmpty(),
+            parentIds = (profile?.parentIds.orEmpty() + liveSummary?.parentIds.orEmpty()).distinct(),
+            teacherIds = liveSummary?.teacherIds.orEmpty().distinct()
         )
         val existingExams = _uiState.value.exams
         viewModelScope.launch {
@@ -799,7 +820,7 @@ class FikirdenViewModel(
         val cls = _uiState.value.courseClasses.firstOrNull { it.id == classId } ?: return
         val updated = cls.studentIds - studentId
         viewModelScope.launch {
-            repository.updateClassStudents(course.id, classId, updated)
+            repository.updateClassStudents(course.id, classId, updated, removedStudentId = studentId)
                 .onSuccess { _uiState.update { it.copy(snackMessage = "Öğrenci sınıftan çıkarıldı.") } }
                 .onFailure { e -> _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Öğrenci çıkarılamadı.") } }
         }

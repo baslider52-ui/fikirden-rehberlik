@@ -43,6 +43,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +75,11 @@ fun OnboardingScreen(
     onComplete: (displayName: String, role: UserRole, gradeLevel: Int, courseCode: String) -> Unit
 ) {
     var displayName by remember { mutableStateOf(initialName) }
+    LaunchedEffect(initialName) {
+        if (displayName.isBlank() && initialName.isNotBlank()) {
+            displayName = initialName
+        }
+    }
     var selectedRole by remember { mutableStateOf(UserRole.STUDENT) }
     var selectedStage by remember { mutableStateOf(GradeStage.HIGH_SCHOOL) }
     var selectedGrade by remember { mutableIntStateOf(12) }
@@ -229,7 +235,9 @@ fun OnboardingScreen(
                         }
                     }
 
-                    val subjects = Curriculum.subjectsForGrade(selectedGrade).joinToString(", ") { it.shortName }
+                    val subjects = remember(selectedGrade) {
+                        Curriculum.subjectsForGrade(selectedGrade).joinToString(", ") { it.shortName }
+                    }
                     Text(
                         text = "Dersler: $subjects",
                         style = MaterialTheme.typography.bodySmall,

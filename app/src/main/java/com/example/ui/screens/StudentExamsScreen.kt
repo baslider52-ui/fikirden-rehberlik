@@ -87,6 +87,13 @@ fun StudentExamsScreen(
     val gradeLevel = state.activeGradeLevel
     val subjects = remember(gradeLevel) { Curriculum.subjectsForGrade(gradeLevel) }
     val examTypes = remember(gradeLevel) { Curriculum.examTypesForGrade(gradeLevel) }
+    val reversedExams = remember(state.exams) { state.exams.reversed() }
+    val chartLabels = remember(state.exams) {
+        state.exams.mapIndexed { idx, e -> e.examDate.take(5).ifBlank { "D${idx + 1}" } }
+    }
+    val chartValues = remember(state.exams) {
+        state.exams.map { it.totalNet }
+    }
     var showAddSheet by remember { mutableStateOf(false) }
     var expandedExamId by remember { mutableStateOf<String?>(null) }
 
@@ -144,8 +151,8 @@ fun StudentExamsScreen(
                     ) {
                         Text("Genel Net Gelişimi", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                         NetTrendChart(
-                            labels = state.exams.mapIndexed { idx, e -> e.examDate.take(5).ifBlank { "D${idx + 1}" } },
-                            values = state.exams.map { it.totalNet }
+                            labels = chartLabels,
+                            values = chartValues
                         )
                     }
                 }
@@ -168,7 +175,7 @@ fun StudentExamsScreen(
                 )
             }
         } else {
-            items(state.exams.reversed(), key = { it.id }) { exam ->
+            items(reversedExams, key = { it.id }) { exam ->
                 val expanded = expandedExamId == exam.id
                 Card(
                     modifier = Modifier
@@ -268,7 +275,7 @@ fun StudentExamsScreen(
         var publisherError by remember { mutableStateOf<String?>(null) }
         var bookletError by remember { mutableStateOf<String?>(null) }
         var examDate by remember {
-            mutableStateOf(SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR")).format(Date()))
+            mutableStateOf(SimpleDateFormat("dd.MM.yyyy", Locale.forLanguageTag("tr-TR")).format(Date()))
         }
         var examType by remember(examTypes) { mutableStateOf(examTypes.firstOrNull() ?: "TYT") }
         var pdfName by remember { mutableStateOf("") }
@@ -279,10 +286,12 @@ fun StudentExamsScreen(
 
         val pdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
-                val resolved = context.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (c.moveToFirst() && idx >= 0) c.getString(idx) else null
-                } ?: "deneme_kitapcik.pdf"
+                val resolved = runCatching {
+                    context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (c.moveToFirst() && idx >= 0) c.getString(idx) else null
+                    }
+                }.getOrNull() ?: "deneme_kitapcik.pdf"
                 pdfName = resolved
             }
         }
@@ -356,7 +365,7 @@ fun StudentExamsScreen(
                 }
 
                 Text("Ders Bazında Sonuçlar", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                subjects.take(6).forEach { sub ->
+                subjects.forEach { sub ->
                     val cVal = correctMap[sub.name].orEmpty().toIntOrNull() ?: 0
                     val wVal = wrongMap[sub.name].orEmpty().toIntOrNull() ?: 0
                     val liveNet = Curriculum.calculateNet(cVal, wVal, gradeLevel)
@@ -409,7 +418,7 @@ fun StudentExamsScreen(
                         publisherError = if (pubBlank) "Yayın adı zorunludur." else null
                         bookletError = if (bookBlank) "Kitapçık adı zorunludur." else null
                         if (!pubBlank && !bookBlank) {
-                            val results = subjects.take(6).map { sub ->
+                            val results = subjects.map { sub ->
                                 Curriculum.calculateSubjectResult(
                                     subject = sub.name,
                                     correct = correctMap[sub.name].orEmpty().toIntOrNull() ?: 0,

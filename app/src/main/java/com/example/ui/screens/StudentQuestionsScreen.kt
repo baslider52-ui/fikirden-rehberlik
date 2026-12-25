@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -58,6 +59,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.Curriculum
@@ -101,10 +103,12 @@ fun StudentQuestionsScreen(
     ) { uris ->
         uris.forEach { uri ->
             if (attachments.size < 5 && attachments.none { it.uri == uri }) {
-                val name = context.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (c.moveToFirst() && idx >= 0) c.getString(idx) else null
-                } ?: "soru_dosya.pdf"
+                val name = runCatching {
+                    context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (c.moveToFirst() && idx >= 0) c.getString(idx) else null
+                    }
+                }.getOrNull() ?: "soru_dosya.pdf"
                 attachments.add(QuestionAttachment(uri, name, isPdf = true))
             }
         }
@@ -241,8 +245,11 @@ fun StudentQuestionsScreen(
                                             }
                                             Spacer(Modifier.width(6.dp))
                                             Text(
-                                                text = att.displayName.take(14),
-                                                style = MaterialTheme.typography.labelSmall
+                                                text = att.displayName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.width(88.dp)
                                             )
                                             IconButton(
                                                 onClick = { attachments.remove(att) }
@@ -292,6 +299,7 @@ fun StudentQuestionsScreen(
                         )
 
                         val isAnalyzing = state.aiAnalysisState is UiState.Loading
+                        val hasInput = attachments.isNotEmpty() || topicInput.isNotBlank() || wrongAnswerInput.isNotBlank()
                         Button(
                             onClick = {
                                 onAnalyzeQuestion(
@@ -301,7 +309,7 @@ fun StudentQuestionsScreen(
                                     attachments.toList()
                                 )
                             },
-                            enabled = !isAnalyzing,
+                            enabled = !isAnalyzing && hasInput,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                             modifier = Modifier
@@ -377,7 +385,7 @@ fun StudentQuestionsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(subjects.take(6)) { s ->
+                            items(subjects, key = { it.name }) { s ->
                                 FilterChip(
                                     selected = selectedSubject == s.name,
                                     onClick = { selectedSubject = s.name },
@@ -454,8 +462,7 @@ fun StudentQuestionsScreen(
                     }
                 }
 
-                items(quiz.questions.indices.toList()) { qIdx ->
-                    val q = quiz.questions[qIdx]
+                itemsIndexed(quiz.questions, key = { _, q -> q.id }) { qIdx, q ->
                     val chosen = quiz.selectedAnswers[qIdx]
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -542,8 +549,11 @@ fun StudentQuestionsScreen(
 
                 if (!quiz.submitted) {
                     item {
+                        val answeredCount = quiz.selectedAnswers.size
+                        val totalCount = quiz.questions.size
                         Button(
                             onClick = onSubmitQuiz,
+                            enabled = answeredCount > 0,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = SemanticColors.successContainer(),
@@ -557,7 +567,7 @@ fun StudentQuestionsScreen(
                         ) {
                             Icon(Icons.Outlined.CheckCircle, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("Testi Değerlendir", fontWeight = FontWeight.SemiBold)
+                            Text("Testi Değerlendir ($answeredCount/$totalCount)", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

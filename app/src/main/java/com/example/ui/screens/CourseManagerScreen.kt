@@ -357,7 +357,7 @@ fun CourseManagerScreen(
                         var publisher by remember { mutableStateOf("") }
                         var booklet by remember { mutableStateOf("") }
                         var examDate by remember {
-                            mutableStateOf(SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR")).format(Date()))
+                            mutableStateOf(SimpleDateFormat("dd.MM.yyyy", Locale.forLanguageTag("tr-TR")).format(Date()))
                         }
                         val netInputs = remember { mutableStateMapOf<String, String>() }
 
@@ -417,8 +417,10 @@ fun CourseManagerScreen(
                                     }
                                 }
 
+                                val activeStudentIds = targetClass?.studentIds?.toSet().orEmpty()
                                 val parsedNets = netInputs.mapNotNull { (k, v) ->
-                                    v.replace(',', '.').toDoubleOrNull()?.let { k to it }
+                                    if (k !in activeStudentIds) null
+                                    else v.trim().replace(',', '.').toDoubleOrNull()?.let { k to it }
                                 }.toMap()
                                 if (targetClass != null && targetClass.studentIds.isNotEmpty() && parsedNets.isEmpty()) {
                                     Text(

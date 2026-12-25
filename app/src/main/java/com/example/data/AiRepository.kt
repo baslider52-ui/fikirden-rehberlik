@@ -370,6 +370,8 @@ class FirebaseAiRepository : AiRepository {
                         if (totalBytes + estBytes < MAX_INLINE_BYTES) {
                             totalBytes += estBytes
                             result.add(MediaPayload.ImagePart(decoded))
+                        } else {
+                            decoded.recycle()
                         }
                     }
                 }

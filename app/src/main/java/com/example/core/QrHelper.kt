@@ -39,13 +39,16 @@ object QrHelper {
                 EncodeHintType.MARGIN to 1
             )
             val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
-            val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-            for (x in 0 until sizePx) {
-                for (y in 0 until sizePx) {
-                    bitmap.setPixel(x, y, if (matrix[x, y]) darkColor else Color.WHITE)
+            val pixels = IntArray(sizePx * sizePx)
+            for (y in 0 until sizePx) {
+                val offset = y * sizePx
+                for (x in 0 until sizePx) {
+                    pixels[offset + x] = if (matrix[x, y]) darkColor else Color.WHITE
                 }
             }
-            bitmap
+            Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).apply {
+                setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
+            }
         } catch (e: Exception) {
             Log.e(TAG, "QR kod oluşturulamadı", e)
             null
@@ -56,16 +59,21 @@ object QrHelper {
         try {
             val image = InputImage.fromFilePath(context, uri)
             val scanner = BarcodeScanning.getClient()
-            suspendCancellableCoroutine { cont ->
-                scanner.process(image)
-                    .addOnSuccessListener { barcodes ->
-                        val value = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
-                        cont.resume(value)
-                    }
-                    .addOnFailureListener { e ->
-                        Log.e(TAG, "Görselden QR okunamadı", e)
-                        cont.resume(null)
-                    }
+            try {
+                suspendCancellableCoroutine { cont ->
+                    cont.invokeOnCancellation { runCatching { scanner.close() } }
+                    scanner.process(image)
+                        .addOnSuccessListener { barcodes ->
+                            val value = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
+                            if (cont.isActive) cont.resume(value)
+                        }
+                        .addOnFailureListener { e ->
+                            Log.e(TAG, "Görselden QR okunamadı", e)
+                            if (cont.isActive) cont.resume(null)
+                        }
+                }
+            } finally {
+                runCatching { scanner.close() }
             }
         } catch (e: Exception) {
             Log.e(TAG, "QR görseli açılamadı", e)

@@ -73,18 +73,24 @@ object Curriculum {
     fun netFormulaLabel(gradeLevel: Int): String =
         if (gradeLevel in 5..8) "LGS kuralı: 3 yanlış 1 doğruyu götürür" else "YKS kuralı: 4 yanlış 1 doğruyu götürür"
 
+    private val secureRandom = java.security.SecureRandom()
+    private val turkishLocale: java.util.Locale = java.util.Locale.forLanguageTag("tr-TR")
+
     fun generateCode(prefix: String = "FR"): String {
         val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        val suffix = (1..6).map { chars.random() }.joinToString("")
+        val suffix = buildString(6) {
+            repeat(6) { append(chars[secureRandom.nextInt(chars.length)]) }
+        }
         return "$prefix$suffix"
     }
 
     fun formatNet(net: Double): String {
-        val rounded = (net * 100.0).roundToInt() / 100.0
+        val raw = (net * 100.0).roundToInt() / 100.0
+        val rounded = if (raw == 0.0) 0.0 else raw
         return if (rounded % 1.0 == 0.0) {
             rounded.toInt().toString()
         } else {
-            String.format(java.util.Locale("tr", "TR"), "%.2f", rounded)
+            String.format(turkishLocale, "%.2f", rounded)
         }
     }
 }

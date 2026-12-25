@@ -79,6 +79,11 @@ fun ParentScreen(
     var showLinkDialog by remember { mutableStateOf(false) }
     var manualCode by remember { mutableStateOf("") }
     var scanError by remember { mutableStateOf<String?>(null) }
+    val selectedChild = state.selectedChild
+    val activeChildExams = remember(state.childExams, selectedChild?.studentId) {
+        selectedChild?.let { state.childExams[it.studentId].orEmpty() }.orEmpty()
+    }
+    val reversedChildExams = remember(activeChildExams) { activeChildExams.reversed() }
 
     val galleryQrLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -189,6 +194,7 @@ fun ParentScreen(
                                 text = { Text("+ Başka Öğrenci Bağla", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) },
                                 onClick = {
                                     dropdownExpanded = false
+                                    scanError = null
                                     showLinkDialog = true
                                 }
                             )
@@ -261,7 +267,10 @@ fun ParentScreen(
                             Text("QR Kod Tara")
                         }
                         OutlinedButton(
-                            onClick = { showLinkDialog = true },
+                            onClick = {
+                                scanError = null
+                                showLinkDialog = true
+                            },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -313,9 +322,11 @@ fun ParentScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text("Deneme Net Gelişimi", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                            val chartLabels = remember(childExams) { childExams.map { it.examDate.take(5) } }
+                            val chartValues = remember(childExams) { childExams.map { it.totalNet } }
                             NetTrendChart(
-                                labels = childExams.map { it.examDate.take(5) },
-                                values = childExams.map { it.totalNet }
+                                labels = chartLabels,
+                                values = chartValues
                             )
                         }
                     }
@@ -354,7 +365,7 @@ fun ParentScreen(
                 }
             } else {
                 item { Text("Deneme Kayıtları", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface) }
-                items(childExams.reversed(), key = { it.id }) { exam ->
+                items(reversedChildExams, key = { it.id }) { exam ->
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(18.dp),
@@ -402,7 +413,10 @@ fun ParentScreen(
 
     if (showLinkDialog) {
         AlertDialog(
-            onDismissRequest = { showLinkDialog = false },
+            onDismissRequest = {
+                scanError = null
+                showLinkDialog = false
+            },
             title = { Text("Öğrenci Bağla") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -451,7 +465,10 @@ fun ParentScreen(
                 }) { Text("Bağla") }
             },
             dismissButton = {
-                TextButton(onClick = { showLinkDialog = false }) { Text("Kapat") }
+                TextButton(onClick = {
+                    scanError = null
+                    showLinkDialog = false
+                }) { Text("Kapat") }
             }
         )
     }

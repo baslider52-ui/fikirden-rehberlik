@@ -329,7 +329,7 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                 .whereEqualTo("studentId", studentId)
                 .snapshots()
                 .map { snap -> snap.toObjects(ExamSummary::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
-                .handleStreamError(OperationType.LIST, path, auth.currentUser?.uid ?: "")
+                .handleStreamError(OperationType.LIST, path, auth.currentUser?.uid ?: studentId)
         )
     }
 
@@ -358,6 +358,15 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                     "net" to sr.net
                 )
             }
+            val liveSummary = runCatching {
+                db.collection("studentSummaries").document(uid).get().await()
+                    .toObject(StudentSummary::class.java)
+            }.getOrNull()
+            val resolvedCourseId = liveSummary?.courseId?.ifBlank { exam.courseId } ?: exam.courseId
+            val resolvedClassId = liveSummary?.classId?.ifBlank { exam.classId } ?: exam.classId
+            val resolvedManagerId = liveSummary?.managerId?.ifBlank { exam.managerId } ?: exam.managerId
+            val resolvedParentIds = (exam.parentIds + liveSummary?.parentIds.orEmpty()).distinct().take(10)
+            val resolvedTeacherIds = (exam.teacherIds + liveSummary?.teacherIds.orEmpty()).distinct().take(20)
             val payload = mapOf(
                 "studentId" to uid,
                 "studentName" to exam.studentName.ifBlank { "Öğrenci" }.take(100),
@@ -371,11 +380,11 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                 "totalBlank" to exam.totalBlank,
                 "pdfAttachedName" to exam.pdfAttachedName.take(150).ifBlank { null },
                 "subjectResults" to subjectMaps,
-                "courseId" to exam.courseId.take(128).ifBlank { null },
-                "classId" to exam.classId.take(128).ifBlank { null },
-                "managerId" to exam.managerId.take(128).ifBlank { null },
-                "parentIds" to exam.parentIds.take(10),
-                "teacherIds" to exam.teacherIds.take(20),
+                "courseId" to resolvedCourseId.take(128).ifBlank { null },
+                "classId" to resolvedClassId.take(128).ifBlank { null },
+                "managerId" to resolvedManagerId.take(128).ifBlank { null },
+                "parentIds" to resolvedParentIds,
+                "teacherIds" to resolvedTeacherIds,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
@@ -386,6 +395,45 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun syncStudentSharingLinksToExams(summary: StudentSummary) {
+        val uid = auth.currentUser?.uid ?: return
+        if (uid != summary.studentId) return
+        val parentIds = summary.parentIds.distinct().take(10)
+        val teacherIds = summary.teacherIds.distinct().take(20)
+        val courseId = summary.courseId.take(128)
+        val classId = summary.classId.take(128)
+        val managerId = summary.managerId.take(128)
+        runCatching {
+            val snaps = db.collection("examSummaries")
+                .whereEqualTo("studentId", uid)
+                .get()
+                .await()
+            snaps.documents.forEach { doc ->
+                val curParents = (doc.get("parentIds") as? List<*>)?.filterIsInstance<String>().orEmpty()
+                val curTeachers = (doc.get("teacherIds") as? List<*>)?.filterIsInstance<String>().orEmpty()
+                val curCourse = doc.getString("courseId").orEmpty()
+                val curClass = doc.getString("classId").orEmpty()
+                val curManager = doc.getString("managerId").orEmpty()
+                val needsUpdate = curParents.toSet() != parentIds.toSet() ||
+                    curTeachers.toSet() != teacherIds.toSet() ||
+                    curCourse != courseId ||
+                    curClass != classId ||
+                    curManager != managerId
+                if (needsUpdate) {
+                    val updates = mutableMapOf<String, Any>(
+                        "parentIds" to parentIds,
+                        "teacherIds" to teacherIds,
+                        "courseId" to courseId,
+                        "classId" to classId,
+                        "managerId" to managerId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    runCatching { doc.reference.update(updates).await() }
+                }
+            }
         }
     }
 
@@ -518,6 +566,7 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                         "courseId" to "",
                         "classId" to "",
                         "managerId" to "",
+                        "teacherIds" to emptyList<String>(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -735,7 +784,8 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
     suspend fun updateClassStudents(
         courseId: String,
         classId: String,
-        studentIds: List<String>
+        studentIds: List<String>,
+        removedStudentId: String? = null
     ): Result<Unit> {
         val path = "courses/$courseId/classes/$classId"
         return try {
@@ -748,6 +798,21 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            if (!removedStudentId.isNullOrBlank()) {
+                runCatching {
+                    db.collection("studentSummaries").document(removedStudentId).update(
+                        mapOf(
+                            "courseId" to "",
+                            "classId" to "",
+                            "managerId" to "",
+                            "teacherIds" to emptyList<String>(),
+                            "classRank" to 0,
+                            "courseRank" to 0,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

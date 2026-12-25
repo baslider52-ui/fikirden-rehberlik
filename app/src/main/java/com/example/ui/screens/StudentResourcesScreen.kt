@@ -154,7 +154,7 @@ fun StudentResourcesScreen(
                                 )
                             }
                             Text(
-                                text = "%${(book.progressFraction * 100).toInt()}",
+                                text = "%${kotlin.math.round(book.progressFraction * 100).toInt()}",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
@@ -191,19 +191,21 @@ fun StudentResourcesScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            val isCompleted = book.completedTests >= book.totalTests && book.solvedQuestions >= book.totalQuestions
                             OutlinedButton(
                                 onClick = {
                                     val approxPerTest = (book.totalQuestions / book.totalTests.coerceAtLeast(1)).coerceAtLeast(10)
                                     onUpdateProgress(
                                         book,
-                                        book.completedTests + 1,
-                                        book.solvedQuestions + approxPerTest
+                                        (book.completedTests + 1).coerceAtMost(book.totalTests),
+                                        (book.solvedQuestions + approxPerTest).coerceAtMost(book.totalQuestions)
                                     )
                                 },
+                                enabled = !isCompleted,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("+1 Test")
+                                Text(if (isCompleted) "Tamamlandı" else "+1 Test")
                             }
                             Button(
                                 onClick = { editingBook = book },
@@ -293,8 +295,8 @@ fun StudentResourcesScreen(
                             title,
                             publisher,
                             subject,
-                            totalTests.toIntOrNull() ?: 20,
-                            totalQuestions.toIntOrNull() ?: 400
+                            (totalTests.toIntOrNull() ?: 20).coerceAtLeast(1),
+                            (totalQuestions.toIntOrNull() ?: 400).coerceAtLeast(1)
                         )
                         showAddDialog = false
                     }
