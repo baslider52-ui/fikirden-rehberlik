@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
+import com.example.model.ChatMessage
 import com.example.model.GeneratedQuiz
 import com.example.model.PrivateQuestion
 import com.example.model.QuizQuestionItem
@@ -60,6 +61,16 @@ interface AiRepository {
         gradeLevel: Int,
         recentQuestions: List<PrivateQuestion>
     ): Result<GeneratedQuiz>
+
+    suspend fun chatWithTutor(
+        context: Context,
+        subject: String,
+        gradeLevel: Int,
+        history: List<ChatMessage>,
+        userMessage: String,
+        attachments: List<QuestionAttachment>,
+        onDelta: (String) -> Unit
+    ): Result<String>
 }
 
 private const val AI_TAG = "FikirdenAiRepo"
@@ -157,6 +168,38 @@ class FirebaseAiRepository : AiRepository {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = quizConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private fun chatConfig(level: ThinkingLevel) = generationConfig {
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig { thinkingLevel = level }
+    }
+
+    private val chatSystemInstruction = content {
+        text(
+            "Sen Fikirden Rehberlik uygulamasının samimi, net ve uzman Türkçe yapay zeka rehber öğretmenisin. " +
+                "Öğrencinin sorularını doğal bir sohbet havasında, anlaşılır ve adım adım yanıtla. " +
+                "Fotoğraf veya PDF gönderildiğinde soruyu dikkatle oku, doğru cevabı ve çözüm adımlarını açıkla. " +
+                "Öğrenci takip sorusu sorduğunda önceki mesajları hatırla ve sohbeti sürdür. " +
+                "Gerektiğinde kısa madde işaretleri kullan ama yanıtlarını boğucu olmayan, okunabilir uzunlukta tut. " +
+                "Ham markdown yıldız yığınları yerine temiz düz Türkçe başlık ve satır başları kullan."
+        )
+    }
+
+    private val primaryChatModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = chatConfig(ThinkingLevel.LOW),
+            systemInstruction = chatSystemInstruction
+        )
+    }
+
+    private val fallbackChatModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = chatConfig(ThinkingLevel.MINIMAL),
+            systemInstruction = chatSystemInstruction
         )
     }
 
@@ -334,6 +377,89 @@ class FirebaseAiRepository : AiRepository {
         throw e
     } catch (e: Exception) {
         Log.e(AI_TAG, "Gemini test üretimi başarısız", e)
+        Result.failure(e)
+    }
+
+    override suspend fun chatWithTutor(
+        context: Context,
+        subject: String,
+        gradeLevel: Int,
+        history: List<ChatMessage>,
+        userMessage: String,
+        attachments: List<QuestionAttachment>,
+        onDelta: (String) -> Unit
+    ): Result<String> = try {
+        val mediaParts = withContext(Dispatchers.IO) {
+            loadAttachments(context, attachments)
+        }
+        val validTurns = history
+            .filter { !it.isError && !it.isStreaming && it.text.isNotBlank() }
+            .takeLast(20)
+        val pairedTurns = mutableListOf<ChatMessage>()
+        var expectUser = true
+        for (msg in validTurns) {
+            if (msg.isUser == expectUser) {
+                pairedTurns.add(msg)
+                expectUser = !expectUser
+            }
+        }
+        // Always end history with a model turn so the upcoming sendMessageStream(user) alternates cleanly
+        if (pairedTurns.isNotEmpty() && pairedTurns.last().isUser) {
+            pairedTurns.removeAt(pairedTurns.lastIndex)
+        }
+        val chatHistory = pairedTurns.takeLast(14).map { msg ->
+            content(role = if (msg.isUser) "user" else "model") {
+                text(msg.text)
+            }
+        }
+
+        val userPrompt = buildString {
+            if (subject.isNotBlank()) {
+                appendLine("[Öğrenci: $gradeLevel. sınıf • Ders: $subject]")
+            }
+            if (userMessage.isNotBlank()) {
+                append(userMessage.trim())
+            } else if (attachments.isNotEmpty()) {
+                append("Eklediğim soru görselini/PDF dosyasını inceleyip adım adım çözer misin?")
+            }
+        }
+
+        val currentContent = content(role = "user") {
+            text(userPrompt)
+            mediaParts.forEach { part ->
+                when (part) {
+                    is MediaPayload.ImagePart -> image(part.bitmap)
+                    is MediaPayload.PdfPart -> inlineData(part.bytes, "application/pdf")
+                }
+            }
+        }
+
+        val fullReply = runWithFallback(primaryChatModel, fallbackChatModel) { model ->
+            val chat = model.startChat(history = chatHistory)
+            val sb = StringBuilder()
+            onDelta("")
+            chat.sendMessageStream(currentContent).collect { chunk ->
+                val piece = chunk.text.orEmpty()
+                if (piece.isNotEmpty()) {
+                    sb.append(piece)
+                    onDelta(sb.toString())
+                }
+            }
+            sb.toString()
+        }
+
+        if (fullReply.isBlank()) {
+            Result.failure(IllegalStateException("Yapay zeka boş yanıt döndürdü. Lütfen tekrar deneyin."))
+        } else {
+            Result.success(fullReply.trim())
+        }
+    } catch (e: TimeoutCancellationException) {
+        Log.e(AI_TAG, "AI sohbet zaman aşımı", e)
+        Result.failure(IllegalStateException("Yanıt zaman aşımına uğradı. Lütfen tekrar deneyin."))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(AI_TAG, "AI sohbet hatası", e)
         Result.failure(e)
     }
 

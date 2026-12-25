@@ -93,10 +93,11 @@ fun AuthScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                // Official Logo on clean white badge so it stays crisp in both light and dark modes
+                // Official Logo on crisp pure-white frame
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(28.dp),
                     color = PureWhite,
+                    shadowElevation = 2.dp,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Image(
@@ -104,8 +105,8 @@ fun AuthScreen(
                         contentDescription = stringResource(R.string.app_name),
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
-                            .size(116.dp)
-                            .padding(10.dp)
+                            .size(112.dp)
+                            .padding(12.dp)
                             .testTag("auth_official_logo")
                     )
                 }
@@ -116,13 +117,13 @@ fun AuthScreen(
                 ) {
                     Text(
                         text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineLarge,
+                        style = MaterialTheme.typography.displaySmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Deneme takibi, kaynak ilerlemesi ve akıllı soru rehberliği tek platformda.",
+                        text = "Deneme takibi, kaynak ilerlemesi ve yapay zeka rehberliği tek platformda.",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -132,24 +133,24 @@ fun AuthScreen(
                 // Clean Sign-in Card
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                 ) {
                     Column(
-                        modifier = Modifier.padding(22.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        modifier = Modifier.padding(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "Giriş Yap veya Kayıt Ol",
+                                text = "Hoş Geldiniz",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Google hesabınızla güvenli giriş yapın. Öğrenci ve veli kaydınızı ilk adımda tamamlayabilirsiniz.",
+                                text = "Google hesabınızla güvenli giriş yapın. Öğrenci veya veli kaydınızı saniyeler içinde tamamlayın.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -193,7 +194,7 @@ fun AuthScreen(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(52.dp)
+                                .height(54.dp)
                                 .testTag("google_sign_in_button")
                         ) {
                             if (isSigningIn) {
@@ -237,22 +238,22 @@ fun AuthScreen(
                     }
                 }
 
-                // Clear Role Overview Card (No demo login buttons)
+                // Clear Role Overview Card
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
                     Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         AuthRoleInfoRow(
                             icon = Icons.Outlined.School,
                             title = "Öğrenci Kaydı",
-                            description = "Sınıf seviyenize göre dersler, denemeler, kaynak takibi ve kişisel soru analizi."
+                            description = "Sınıf seviyenize göre dersler, denemeler, kaynak takibi ve AI sohbet koçu."
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         AuthRoleInfoRow(
@@ -264,7 +265,7 @@ fun AuthScreen(
                         AuthRoleInfoRow(
                             icon = Icons.Outlined.AdminPanelSettings,
                             title = "Öğretmen ve Kurs Yetkileri",
-                            description = "Mevcut hesap ve rol sistemi üzerinden yetkili sınıflara ve kurum yönetimine erişin."
+                            description = "Yetkili sınıflara, öğrenci analizlerine ve kurum yönetimine erişin."
                         )
                     }
                 }

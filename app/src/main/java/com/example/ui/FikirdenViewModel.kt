@@ -10,6 +10,7 @@ import com.example.data.FikirdenRepository
 import com.example.data.FirebaseAiRepository
 import com.example.data.QuestionAttachment
 import com.example.model.BulkExam
+import com.example.model.ChatMessage
 import com.example.model.Course
 import com.example.model.CourseClass
 import com.example.model.ExamSummary
@@ -53,8 +54,10 @@ data class FikirdenUiState(
     val privateQuestions: List<PrivateQuestion> = emptyList(),
     val rankings: List<RankedStudent> = emptyList(),
 
-    // AI Question Analysis & Quiz
+    // AI Question Analysis, Conversational Chat & Quiz
     val aiAnalysisState: UiState<PrivateQuestion> = UiState.Idle,
+    val chatMessages: List<ChatMessage> = emptyList(),
+    val isChatSending: Boolean = false,
     val quizState: UiState<GeneratedQuiz> = UiState.Idle,
     val activeQuiz: GeneratedQuiz? = null,
 
@@ -669,6 +672,113 @@ class FikirdenViewModel(
                 }
             }
         }
+    }
+
+    // --- Conversational AI Tutor Chat ---
+    private fun nowTimeLabel(): String =
+        SimpleDateFormat("HH:mm", Locale.forLanguageTag("tr-TR")).format(Date())
+
+    fun sendChatMessage(
+        context: Context,
+        subject: String,
+        text: String,
+        attachments: List<QuestionAttachment>
+    ) {
+        val cleanText = text.trim()
+        if (cleanText.isEmpty() && attachments.isEmpty()) return
+        if (_uiState.value.isChatSending) return
+
+        val time = nowTimeLabel()
+        val historySnapshot = _uiState.value.chatMessages
+        val grade = _uiState.value.activeGradeLevel
+
+        val userMsg = ChatMessage(
+            id = UUID.randomUUID().toString(),
+            isUser = true,
+            text = cleanText.ifBlank { "Bu soruyu adım adım çözer misin?" },
+            attachmentNames = attachments.map { it.displayName },
+            attachmentUris = attachments.map { it.uri.toString() },
+            attachmentIsPdf = attachments.map { it.isPdf },
+            subject = subject,
+            timestampLabel = time
+        )
+        val assistantMsgId = UUID.randomUUID().toString()
+        val streamingPlaceholder = ChatMessage(
+            id = assistantMsgId,
+            isUser = false,
+            text = "",
+            subject = subject,
+            isStreaming = true,
+            timestampLabel = time
+        )
+
+        _uiState.update { s ->
+            s.copy(
+                chatMessages = s.chatMessages + userMsg + streamingPlaceholder,
+                isChatSending = true
+            )
+        }
+
+        viewModelScope.launch {
+            val result = aiRepository.chatWithTutor(
+                context = context,
+                subject = subject,
+                gradeLevel = grade,
+                history = historySnapshot,
+                userMessage = cleanText,
+                attachments = attachments,
+                onDelta = { partial ->
+                    _uiState.update { s ->
+                        s.copy(
+                            chatMessages = s.chatMessages.map { msg ->
+                                if (msg.id == assistantMsgId) {
+                                    msg.copy(text = partial, isStreaming = true)
+                                } else msg
+                            }
+                        )
+                    }
+                }
+            )
+
+            result.onSuccess { reply ->
+                _uiState.update { s ->
+                    s.copy(
+                        isChatSending = false,
+                        chatMessages = s.chatMessages.map { msg ->
+                            if (msg.id == assistantMsgId) {
+                                msg.copy(
+                                    text = reply,
+                                    isStreaming = false,
+                                    isError = false,
+                                    timestampLabel = nowTimeLabel()
+                                )
+                            } else msg
+                        }
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { s ->
+                    s.copy(
+                        isChatSending = false,
+                        chatMessages = s.chatMessages.map { msg ->
+                            if (msg.id == assistantMsgId) {
+                                msg.copy(
+                                    text = err.localizedMessage ?: "Şu an yanıt veremedim. Lütfen tekrar deneyin.",
+                                    isStreaming = false,
+                                    isError = true,
+                                    timestampLabel = nowTimeLabel()
+                                )
+                            } else msg
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearChat() {
+        if (_uiState.value.isChatSending) return
+        _uiState.update { it.copy(chatMessages = emptyList()) }
     }
 
     fun generatePracticeQuiz(subject: String) {

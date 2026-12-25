@@ -1,24 +1,36 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Class
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.Assessment
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Class
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -48,7 +60,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -84,6 +98,7 @@ import kotlinx.coroutines.launch
 private data class NavTabItem(
     val label: String,
     val icon: ImageVector,
+    val selectedIcon: ImageVector,
     val testTag: String
 )
 
@@ -242,27 +257,27 @@ private fun AuthenticatedShell(
     val navItems = remember(role) {
         when (role) {
             UserRole.STUDENT -> listOf(
-                NavTabItem("Ana Sayfa", Icons.Outlined.Home, "nav_student_home"),
-                NavTabItem("Denemeler", Icons.Outlined.Assessment, "nav_student_exams"),
-                NavTabItem("Soru Analizi", Icons.Outlined.Psychology, "nav_student_ai"),
-                NavTabItem("Kaynaklar", Icons.Outlined.MenuBook, "nav_student_resources"),
-                NavTabItem("Profil", Icons.Outlined.Person, "nav_profile")
+                NavTabItem("Ana Sayfa", Icons.Outlined.Home, Icons.Filled.Home, "nav_student_home"),
+                NavTabItem("Denemeler", Icons.Outlined.Assessment, Icons.Filled.Assessment, "nav_student_exams"),
+                NavTabItem("AI Koç", Icons.Outlined.AutoAwesome, Icons.Filled.AutoAwesome, "nav_student_ai"),
+                NavTabItem("Kaynaklar", Icons.AutoMirrored.Outlined.MenuBook, Icons.AutoMirrored.Filled.MenuBook, "nav_student_resources"),
+                NavTabItem("Profil", Icons.Outlined.Person, Icons.Filled.Person, "nav_profile")
             )
             UserRole.PARENT -> listOf(
-                NavTabItem("Genel", Icons.Outlined.Home, "nav_parent_home"),
-                NavTabItem("Denemeler", Icons.Outlined.Assessment, "nav_parent_exams"),
-                NavTabItem("Profil", Icons.Outlined.Person, "nav_profile")
+                NavTabItem("Genel", Icons.Outlined.Home, Icons.Filled.Home, "nav_parent_home"),
+                NavTabItem("Denemeler", Icons.Outlined.Assessment, Icons.Filled.Assessment, "nav_parent_exams"),
+                NavTabItem("Profil", Icons.Outlined.Person, Icons.Filled.Person, "nav_profile")
             )
             UserRole.TEACHER -> listOf(
-                NavTabItem("Sınıflarım", Icons.Outlined.Groups, "nav_teacher_classes"),
-                NavTabItem("Analiz", Icons.Outlined.Analytics, "nav_teacher_analysis"),
-                NavTabItem("Profil", Icons.Outlined.Person, "nav_profile")
+                NavTabItem("Sınıflarım", Icons.Outlined.Groups, Icons.Filled.Groups, "nav_teacher_classes"),
+                NavTabItem("Analiz", Icons.Outlined.Analytics, Icons.Filled.Analytics, "nav_teacher_analysis"),
+                NavTabItem("Profil", Icons.Outlined.Person, Icons.Filled.Person, "nav_profile")
             )
             UserRole.COURSE_MANAGER -> listOf(
-                NavTabItem("Genel", Icons.Outlined.Dashboard, "nav_manager_home"),
-                NavTabItem("Sınıflar", Icons.Outlined.Class, "nav_manager_classes"),
-                NavTabItem("Toplu Deneme", Icons.Outlined.UploadFile, "nav_manager_bulk"),
-                NavTabItem("Profil", Icons.Outlined.Person, "nav_profile")
+                NavTabItem("Genel", Icons.Outlined.Dashboard, Icons.Filled.Dashboard, "nav_manager_home"),
+                NavTabItem("Sınıflar", Icons.Outlined.Class, Icons.Filled.Class, "nav_manager_classes"),
+                NavTabItem("Toplu Deneme", Icons.Outlined.UploadFile, Icons.Filled.UploadFile, "nav_manager_bulk"),
+                NavTabItem("Profil", Icons.Outlined.Person, Icons.Filled.Person, "nav_profile")
             )
         }
     }
@@ -289,14 +304,23 @@ private fun AuthenticatedShell(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    val hideBottomBarForChatKeyboard = role == UserRole.STUDENT && selectedTab == 2 && isImeVisible
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         val useRail = maxWidth >= 600.dp
 
         Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets.systemBars,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (!useRail) {
+                if (!useRail && !hideBottomBarForChatKeyboard) {
                     Column {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         NavigationBar(
@@ -304,18 +328,25 @@ private fun AuthenticatedShell(
                             tonalElevation = 0.dp
                         ) {
                             navItems.forEachIndexed { idx, item ->
+                                val isSelected = selectedTab == idx
                                 NavigationBarItem(
-                                    selected = selectedTab == idx,
+                                    selected = isSelected,
                                     onClick = { selectedTab = idx },
                                     icon = {
                                         Icon(
-                                            imageVector = item.icon,
+                                            imageVector = if (isSelected) item.selectedIcon else item.icon,
                                             contentDescription = item.label
                                         )
                                     },
-                                    label = { Text(item.label, maxLines = 1) },
+                                    label = {
+                                        Text(
+                                            text = item.label,
+                                            maxLines = 1,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
                                         selectedTextColor = MaterialTheme.colorScheme.primary,
                                         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                         unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -332,23 +363,30 @@ private fun AuthenticatedShell(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
                     .padding(innerPadding)
             ) {
                 if (useRail) {
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                         navItems.forEachIndexed { idx, item ->
+                            val isSelected = selectedTab == idx
                             NavigationRailItem(
-                                selected = selectedTab == idx,
+                                selected = isSelected,
                                 onClick = { selectedTab = idx },
                                 icon = {
                                     Icon(
-                                        imageVector = item.icon,
+                                        imageVector = if (isSelected) item.selectedIcon else item.icon,
                                         contentDescription = item.label
                                     )
                                 },
-                                label = { Text(item.label) },
+                                label = {
+                                    Text(
+                                        text = item.label,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
                                     selectedTextColor = MaterialTheme.colorScheme.primary,
                                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -393,9 +431,10 @@ private fun AuthenticatedShell(
                                 )
                                 2 -> StudentQuestionsScreen(
                                     state = state,
-                                    onAnalyzeQuestion = { subject, topic, wrong, atts ->
-                                        viewModel.analyzeQuestion(context, subject, topic, wrong, atts)
+                                    onSendChatMessage = { subject, text, atts ->
+                                        viewModel.sendChatMessage(context, subject, text, atts)
                                     },
+                                    onClearChat = viewModel::clearChat,
                                     onGenerateQuiz = viewModel::generatePracticeQuiz,
                                     onSelectQuizAnswer = viewModel::selectQuizAnswer,
                                     onSubmitQuiz = viewModel::submitQuiz

@@ -247,6 +247,19 @@ data class RankedStudent(
     val courseRank: Int
 )
 
+data class ChatMessage(
+    val id: String,
+    val isUser: Boolean,
+    val text: String,
+    val attachmentNames: List<String> = emptyList(),
+    val attachmentUris: List<String> = emptyList(),
+    val attachmentIsPdf: List<Boolean> = emptyList(),
+    val subject: String = "",
+    val isStreaming: Boolean = false,
+    val isError: Boolean = false,
+    val timestampLabel: String = ""
+)
+
 sealed interface UiState<out T> {
     data object Idle : UiState<Nothing>
     data object Loading : UiState<Nothing>
