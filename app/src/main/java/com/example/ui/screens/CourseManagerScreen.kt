@@ -59,6 +59,14 @@ import com.example.data.Curriculum
 import com.example.ui.FikirdenUiState
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MetricStatCard
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import com.example.ui.components.NotificationBellButton
+import com.example.ui.theme.PureWhite
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -71,34 +79,47 @@ fun CourseManagerScreen(
     onCreateCourse: (name: String) -> Unit,
     onCreateClass: (name: String, gradeLevel: Int) -> Unit,
     onRegenerateJoinCode: (classId: String) -> Unit,
+    onRegenerateTeacherCode: () -> Unit,
     onToggleTeacher: (classId: String, teacherId: String) -> Unit,
     onRemoveStudent: (classId: String, studentId: String) -> Unit,
-    onUploadBulkExam: (classId: String, publisher: String, booklet: String, date: String, type: String, nets: Map<String, Double>) -> Unit
+    onUploadBulkExam: (classId: String, publisher: String, booklet: String, date: String, type: String, nets: Map<String, Double>) -> Unit,
+    onOpenNotifications: () -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
     var showCreateCourseDialog by remember { mutableStateOf(false) }
     var showCreateClassDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(PureWhite),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         when (tabIndex) {
             0 -> {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = state.managedCourse?.name ?: "Kurs Yönetim Paneli",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Bu panel yalnızca yetkili kurs yöneticilerine açıktır.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = state.managedCourse?.name ?: "Kurs Yönetimi",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${state.courseTeachers.size} öğretmen • ${state.assignedStudents.size} öğrenci",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        NotificationBellButton(
+                            unreadCount = state.unreadNotificationCount,
+                            onClick = onOpenNotifications
                         )
                     }
                 }
@@ -108,12 +129,12 @@ fun CourseManagerScreen(
                         EmptyStateCard(
                             icon = Icons.Outlined.Domain,
                             title = "Henüz kurs oluşturulmadı",
-                            description = "Sınıf oluşturmak, katılım kodu üretmek ve toplu deneme yönetmek için önce kurumunuzu tanımlayın.",
+                            description = "Sınıf, öğretmen ve sıralama yönetimi için kurumunuzu oluşturun.",
                             action = {
                                 Button(
                                     onClick = { showCreateCourseDialog = true },
                                     shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = PureWhite),
                                     modifier = Modifier.testTag("create_course_button")
                                 ) {
                                     Text("Kurs Oluştur")
@@ -122,6 +143,7 @@ fun CourseManagerScreen(
                         )
                     }
                 } else {
+                    val activeCourse = state.managedCourse
                     item {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -136,7 +158,7 @@ fun CourseManagerScreen(
                             )
                             MetricStatCard(
                                 title = "Öğrenciler",
-                                value = "${state.courseClasses.sumOf { it.studentCount }}",
+                                value = "${state.assignedStudents.size}",
                                 subtitle = "Kayıtlı öğrenci",
                                 icon = Icons.Outlined.EmojiEvents,
                                 accentColor = MaterialTheme.colorScheme.onSurface,
@@ -145,39 +167,156 @@ fun CourseManagerScreen(
                         }
                     }
 
+                    // Teacher Join Code Card
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.PersonAdd, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                        Column {
+                                            Text(
+                                                text = "Öğretmen Katılım Kodu",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Öğretmenler bu kodla kursunuza katılır.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    IconButton(onClick = onRegenerateTeacherCode) {
+                                        Icon(Icons.Outlined.Refresh, contentDescription = "Öğretmen kodunu yenile", tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = PureWhite,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = activeCourse.joinCode,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        IconButton(onClick = { clipboard.setText(AnnotatedString(activeCourse.joinCode)) }) {
+                                            Icon(Icons.Outlined.ContentCopy, contentDescription = "Kodu kopyala", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Complete Course-Wide Student Leaderboard
                     if (state.rankings.isEmpty()) {
                         item {
                             EmptyStateCard(
                                 icon = Icons.Outlined.Groups,
-                                title = "Kurs sıralaması henüz oluşmadı",
-                                description = "Öğrenciler sınıflara katılıp deneme sonuçları yüklendiğinde sıralama tablosu burada görünecektir."
+                                title = "Henüz sıralanacak öğrenci yok",
+                                description = "Öğrenciler sınıflara katıldığında tüm öğrencilerin net sıralaması burada listelenir."
                             )
                         }
                     } else {
-                        item { Text("Kurs İçi Sıralama", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface) }
-                        items(state.rankings) { ranked ->
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Tüm Öğrenciler Sıralaması",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${state.rankings.size} öğrenci",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        items(state.rankings, key = { it.studentId }) { ranked ->
+                            val isTop3 = ranked.courseRank in 1..3
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isTop3) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else PureWhite
+                                ),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isTop3) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f) else MaterialTheme.colorScheme.outlineVariant
+                                ),
                                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("#${ranked.courseRank} ${ranked.name}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                                        Text(ranked.className, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Surface(
+                                        modifier = Modifier.size(34.dp).clip(CircleShape),
+                                        color = if (isTop3) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "${ranked.courseRank}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isTop3) PureWhite else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
                                     }
-                                    Text(
-                                        text = "Ort: ${Curriculum.formatNet(ranked.averageNet)}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(ranked.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                        Text(
+                                            text = "${ranked.className} • Sınıf #${ranked.classRank}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = "${Curriculum.formatNet(ranked.averageNet)} ort",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Son: ${Curriculum.formatNet(ranked.lastNet)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -284,8 +423,14 @@ fun CourseManagerScreen(
                                     }
                                 }
 
-                                if (state.teachers.isNotEmpty()) {
-                                    Text("Atanan Öğretmenler", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                Text("Atanan Öğretmenler", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                                if (state.teachers.isEmpty()) {
+                                    Text(
+                                        text = "Henüz kursa öğretmen katılmadı. Genel sekmesindeki öğretmen kodunu (${state.managedCourse?.joinCode.orEmpty()}) öğretmenlerinizle paylaşın.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         state.teachers.forEach { t ->
                                             val assigned = t.id in cls.teacherIds

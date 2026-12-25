@@ -40,15 +40,16 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Quiz
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -61,6 +62,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -89,29 +91,32 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.example.data.Curriculum
 import com.example.data.QuestionAttachment
 import com.example.model.ChatMessage
-import com.example.model.PrivateQuestion
 import com.example.model.UiState
 import com.example.ui.FikirdenUiState
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.NotificationBellButton
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SemanticColors
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StudentQuestionsScreen(
     state: FikirdenUiState,
     onSendChatMessage: (subject: String, text: String, attachments: List<QuestionAttachment>) -> Unit,
+    onOpenThread: (String) -> Unit,
+    onDeleteThread: (String) -> Unit,
     onClearChat: () -> Unit,
     onGenerateQuiz: (subject: String) -> Unit,
     onSelectQuizAnswer: (questionIndex: Int, optionIndex: Int) -> Unit,
-    onSubmitQuiz: () -> Unit
+    onSubmitQuiz: () -> Unit,
+    onOpenNotifications: () -> Unit
 ) {
     val context = LocalContext.current
-    val subjects = remember(state.activeGradeLevel) { Curriculum.subjectsForGrade(state.activeGradeLevel) }
-    var activeSubTab by remember { mutableIntStateOf(0) } // 0 = AI Sohbet, 1 = Alıştırma Testi
-    var selectedSubject by remember(subjects) { mutableStateOf(subjects.firstOrNull()?.name ?: "Matematik") }
+    var activeSubTab by remember { mutableIntStateOf(0) } // 0 = AI Koç Sohbet, 1 = Alıştırma Testi
     var messageInput by remember { mutableStateOf("") }
     val attachments = remember { mutableStateListOf<QuestionAttachment>() }
     var showHistorySheet by remember { mutableStateOf(false) }
@@ -156,7 +161,7 @@ fun StudentQuestionsScreen(
         val textToSend = (overrideText ?: messageInput).trim()
         val attsToSend = if (overrideText == null) attachments.toList() else emptyList()
         if ((textToSend.isEmpty() && attsToSend.isEmpty()) || state.isChatSending) return
-        onSendChatMessage(selectedSubject, textToSend, attsToSend)
+        onSendChatMessage("", textToSend, attsToSend)
         if (overrideText == null) {
             messageInput = ""
             attachments.clear()
@@ -166,156 +171,119 @@ fun StudentQuestionsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(PureWhite)
             .imePadding()
     ) {
-        // Crisp Pure-White Top Header
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxWidth()
+        // Ultra-clean top bar — single unified AI, no subject chip clutter
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(PureWhite)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.weight(1f)
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = "AI Rehberlik",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = "AI Rehberlik",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Lock,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = "${state.activeGradeLevel}. Sınıf · Sadece sana özel",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = "AI Koç",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(21.dp)
+                        )
                     }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (state.privateQuestions.isNotEmpty()) {
-                            IconButton(
-                                onClick = { showHistorySheet = true },
-                                modifier = Modifier.testTag("chat_history_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.History,
-                                    contentDescription = "Geçmiş soru analizleri",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        if (activeSubTab == 0 && state.chatMessages.isNotEmpty()) {
-                            IconButton(
-                                onClick = onClearChat,
-                                enabled = !state.isChatSending,
-                                modifier = Modifier.testTag("new_chat_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Refresh,
-                                    contentDescription = "Yeni sohbet başlat",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
+                    Column {
+                        Text(
+                            text = "AI Koç",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Sorunu analiz eder, dersi otomatik tanır",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
-                // Refined Pill Segmented Control
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { showHistorySheet = true },
+                        modifier = Modifier.testTag("chat_history_button")
                     ) {
-                        listOf("AI Sohbet", "Alıştırma Testi").forEachIndexed { idx, label ->
-                            val active = activeSubTab == idx
-                            Surface(
-                                onClick = { activeSubTab = idx },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (active) MaterialTheme.colorScheme.surface else Color.Transparent,
-                                shadowElevation = if (active) 1.dp else 0.dp,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("ai_subtab_$idx")
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(vertical = 9.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
+                        Icon(
+                            imageVector = Icons.Outlined.History,
+                            contentDescription = "Sohbet geçmişi",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
+                    IconButton(
+                        onClick = onClearChat,
+                        enabled = !state.isChatSending,
+                        modifier = Modifier.testTag("new_chat_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AddComment,
+                            contentDescription = "Yeni sohbet",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    NotificationBellButton(
+                        unreadCount = state.unreadNotificationCount,
+                        onClick = onOpenNotifications
+                    )
                 }
+            }
 
-                // Compact Subject Selector Strip
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(subjects, key = { it.name }) { s ->
-                        val isSelected = selectedSubject == s.name
+            // Minimal pill switcher
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf("Sohbet", "Alıştırma Testi").forEachIndexed { idx, label ->
+                        val active = activeSubTab == idx
                         Surface(
-                            onClick = { selectedSubject = s.name },
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                            )
+                            onClick = { activeSubTab = idx },
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (active) PureWhite else Color.Transparent,
+                            shadowElevation = if (active) 1.dp else 0.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_subtab_$idx")
                         ) {
-                            Text(
-                                text = s.shortName,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                            )
+                            Box(
+                                modifier = Modifier.padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
                         }
                     }
                 }
@@ -325,12 +293,10 @@ fun StudentQuestionsScreen(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         if (activeSubTab == 0) {
-            // Conversation Message Area
             if (state.chatMessages.isEmpty()) {
-                ChatWelcomeState(
-                    selectedSubject = selectedSubject,
+                UnifiedChatWelcome(
                     gradeLevel = state.activeGradeLevel,
-                    onStarterClick = { prompt -> dispatchSend(prompt) },
+                    onStarterClick = { dispatchSend(it) },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
@@ -341,7 +307,7 @@ fun StudentQuestionsScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.background),
+                        .background(PureWhite),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -351,7 +317,7 @@ fun StudentQuestionsScreen(
                             onRetry = {
                                 val lastUser = state.chatMessages.lastOrNull { it.isUser }
                                 if (lastUser != null && !state.isChatSending) {
-                                    onSendChatMessage(lastUser.subject.ifBlank { selectedSubject }, lastUser.text, emptyList())
+                                    onSendChatMessage("", lastUser.text, emptyList())
                                 }
                             }
                         )
@@ -359,12 +325,8 @@ fun StudentQuestionsScreen(
                 }
             }
 
-            // Sticky Bottom Messenger Composer
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            Surface(color = PureWhite, modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -404,7 +366,6 @@ fun StudentQuestionsScreen(
                                         Text(
                                             text = att.displayName,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.widthIn(max = 96.dp)
@@ -412,7 +373,7 @@ fun StudentQuestionsScreen(
                                         IconButton(onClick = { attachments.remove(att) }) {
                                             Icon(
                                                 Icons.Outlined.Close,
-                                                contentDescription = "Dosyayı kaldır",
+                                                contentDescription = "Kaldır",
                                                 modifier = Modifier.size(16.dp),
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -436,7 +397,7 @@ fun StudentQuestionsScreen(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.Bottom,
-                                modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                             ) {
                                 IconButton(
                                     onClick = {
@@ -472,7 +433,7 @@ fun StudentQuestionsScreen(
                                 ) {
                                     if (messageInput.isEmpty()) {
                                         Text(
-                                            text = "Sorunu yaz veya fotoğraf ekle...",
+                                            text = "Herhangi bir ders sorusu yaz veya ekle...",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -491,9 +452,7 @@ fun StudentQuestionsScreen(
                                             capitalization = KeyboardCapitalization.Sentences,
                                             imeAction = ImeAction.Send
                                         ),
-                                        keyboardActions = KeyboardActions(
-                                            onSend = { dispatchSend() }
-                                        ),
+                                        keyboardActions = KeyboardActions(onSend = { dispatchSend() }),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("chat_message_input")
@@ -522,8 +481,8 @@ fun StudentQuestionsScreen(
                                 } else {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.Send,
-                                        contentDescription = "Mesaj gönder",
-                                        tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        contentDescription = "Gönder",
+                                        tint = if (canSend) PureWhite else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -533,11 +492,9 @@ fun StudentQuestionsScreen(
                 }
             }
         } else {
-            // Alıştırma Testi Sub-Tab
             PracticeQuizTab(
                 state = state,
-                selectedSubject = selectedSubject,
-                onGenerateQuiz = onGenerateQuiz,
+                onGenerateQuiz = { onGenerateQuiz("Karma") },
                 onSelectQuizAnswer = onSelectQuizAnswer,
                 onSubmitQuiz = onSubmitQuiz,
                 modifier = Modifier.weight(1f)
@@ -547,10 +504,11 @@ fun StudentQuestionsScreen(
 
     if (showHistorySheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val dateFmt = remember { SimpleDateFormat("dd MMM · HH:mm", Locale.forLanguageTag("tr-TR")) }
         ModalBottomSheet(
             onDismissRequest = { showHistorySheet = false },
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = PureWhite,
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
         ) {
             Column(
@@ -559,19 +517,110 @@ fun StudentQuestionsScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "Geçmiş Soru Analizlerim",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(state.privateQuestions, key = { it.id }) { q ->
-                        QuestionAnalysisCard(q)
+                    Text(
+                        text = "Sohbet Geçmişi",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            onClearChat()
+                            showHistorySheet = false
+                        },
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Outlined.AddComment, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Yeni")
+                    }
+                }
+
+                if (state.chatThreads.isEmpty()) {
+                    EmptyStateCard(
+                        icon = Icons.Outlined.ChatBubbleOutline,
+                        title = "Henüz kayıtlı sohbet yok",
+                        description = "AI Koç ile yaptığın sohbetler burada otomatik saklanır.",
+                        modifier = Modifier.padding(bottom = 24.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 28.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(state.chatThreads, key = { it.id }) { thread ->
+                            val isActive = thread.id == state.activeThreadId
+                            val timeText = (thread.updatedAt ?: thread.createdAt)?.toDate()?.let { dateFmt.format(it) }.orEmpty()
+                            Surface(
+                                onClick = {
+                                    onOpenThread(thread.id)
+                                    showHistorySheet = false
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else PureWhite,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ChatBubbleOutline,
+                                        contentDescription = null,
+                                        tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = thread.title.ifBlank { "Sohbet" },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (thread.preview.isNotBlank()) {
+                                            Text(
+                                                text = thread.preview,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (timeText.isNotBlank()) {
+                                            Text(
+                                                text = timeText,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                            )
+                                        }
+                                    }
+                                    IconButton(onClick = { onDeleteThread(thread.id) }) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            contentDescription = "Sohbeti sil",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -580,23 +629,22 @@ fun StudentQuestionsScreen(
 }
 
 @Composable
-private fun ChatWelcomeState(
-    selectedSubject: String,
+private fun UnifiedChatWelcome(
     gradeLevel: Int,
     onStarterClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val starters = remember(selectedSubject) {
+    val starters = remember {
         listOf(
-            "$selectedSubject dersinde en çok çıkan konular neler?",
-            "Bu hafta için verimli çalışma planı önerir misin?",
-            "$selectedSubject sorularında dikkat hatasını nasıl azaltırım?",
-            "Bana $selectedSubject dersinden örnek bir soru sorar mısın?"
+            "Bu hafta için sade bir çalışma planı hazırlar mısın?",
+            "Deneme sınavında zaman yönetimini nasıl iyileştiririm?",
+            "Yanlış yaptığım sorulardan en iyi nasıl verim alırım?",
+            "Bugün hangi konuyu tekrar etsem daha faydalı olur?"
         )
     }
 
     LazyColumn(
-        modifier = modifier.background(MaterialTheme.colorScheme.background),
+        modifier = modifier.background(PureWhite),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -622,14 +670,14 @@ private fun ChatWelcomeState(
                     )
                 }
                 Text(
-                    text = "Merhaba, nasıl yardımcı olabilirim?",
+                    text = "Bugün sana nasıl yardımcı olayım?",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Çözemediğin sorunun fotoğrafını veya PDF’ini gönder, ya da doğrudan $gradeLevel. sınıf $selectedSubject konularını sor. Mesajlarınız tamamen gizlidir.",
+                    text = "Fotoğraf, PDF veya yazı gönder; ders seçmene gerek yok. $gradeLevel. sınıf seviyene uygun analiz edip adım adım anlatayım.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -643,7 +691,7 @@ private fun ChatWelcomeState(
                         Surface(
                             onClick = { onStarterClick(prompt) },
                             shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
+                            color = PureWhite,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -709,16 +757,11 @@ private fun ChatBubbleItem(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Icon(
-                                                Icons.Outlined.PictureAsPdf,
-                                                contentDescription = name,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(16.dp)
-                                            )
+                                            Icon(Icons.Outlined.PictureAsPdf, contentDescription = name, tint = PureWhite, modifier = Modifier.size(16.dp))
                                             Text(
                                                 text = name,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White,
+                                                color = PureWhite,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.widthIn(max = 120.dp)
@@ -737,17 +780,23 @@ private fun ChatBubbleItem(
                                 }
                             }
                         }
+                    } else if (message.attachmentNames.isNotEmpty()) {
+                        Text(
+                            text = "Ekler: ${message.attachmentNames.joinToString(", ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PureWhite.copy(alpha = 0.85f)
+                        )
                     }
                     Text(
                         text = message.text,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimary
+                        color = PureWhite
                     )
                 }
             }
             if (message.timestampLabel.isNotBlank()) {
                 Text(
-                    text = if (message.subject.isNotBlank()) "${message.subject} · ${message.timestampLabel}" else message.timestampLabel,
+                    text = message.timestampLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(end = 4.dp)
@@ -773,7 +822,7 @@ private fun ChatBubbleItem(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = "AI Rehber",
+                    contentDescription = "AI Koç",
                     tint = if (message.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(16.dp)
                 )
@@ -785,7 +834,7 @@ private fun ChatBubbleItem(
             ) {
                 Surface(
                     shape = RoundedCornerShape(topStart = 4.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 18.dp),
-                    color = if (message.isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surface,
+                    color = if (message.isError) MaterialTheme.colorScheme.errorContainer else PureWhite,
                     border = BorderStroke(
                         width = 1.dp,
                         color = if (message.isError) MaterialTheme.colorScheme.error.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant
@@ -833,24 +882,9 @@ private fun ChatBubbleItem(
 @Composable
 private fun TypingIndicator() {
     val transition = rememberInfiniteTransition(label = "typing")
-    val a1 by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(550), RepeatMode.Reverse),
-        label = "d1"
-    )
-    val a2 by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(550, delayMillis = 160), RepeatMode.Reverse),
-        label = "d2"
-    )
-    val a3 by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(550, delayMillis = 320), RepeatMode.Reverse),
-        label = "d3"
-    )
+    val a1 by transition.animateFloat(0.25f, 1f, infiniteRepeatable(tween(550), RepeatMode.Reverse), label = "d1")
+    val a2 by transition.animateFloat(0.25f, 1f, infiniteRepeatable(tween(550, 160), RepeatMode.Reverse), label = "d2")
+    val a3 by transition.animateFloat(0.25f, 1f, infiniteRepeatable(tween(550, 320), RepeatMode.Reverse), label = "d3")
     Row(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -866,19 +900,14 @@ private fun TypingIndicator() {
             )
         }
         Spacer(Modifier.width(4.dp))
-        Text(
-            text = "Yazıyor...",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Text("Analiz ediyor...", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
 private fun PracticeQuizTab(
     state: FikirdenUiState,
-    selectedSubject: String,
-    onGenerateQuiz: (subject: String) -> Unit,
+    onGenerateQuiz: () -> Unit,
     onSelectQuizAnswer: (questionIndex: Int, optionIndex: Int) -> Unit,
     onSubmitQuiz: () -> Unit,
     modifier: Modifier = Modifier
@@ -886,7 +915,7 @@ private fun PracticeQuizTab(
     LazyColumn(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background),
+            .background(PureWhite),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -894,7 +923,7 @@ private fun PracticeQuizTab(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                colors = CardDefaults.cardColors(containerColor = PureWhite),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {
@@ -906,31 +935,27 @@ private fun PracticeQuizTab(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            Icons.Outlined.Quiz,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                        Icon(Icons.Outlined.Quiz, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Text(
-                            "$selectedSubject Alıştırma Testi",
+                            "Kişisel Karma Test",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     Text(
-                        text = "${state.activeGradeLevel}. sınıf seviyesine ve eksik konularına özel 4 soruluk mini test hazırlanır.",
+                        text = "${state.activeGradeLevel}. sınıf seviyene uygun 4 soruluk hızlı pekiştirme testi hazırlar.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     val generating = state.quizState is UiState.Loading
                     Button(
-                        onClick = { onGenerateQuiz(selectedSubject) },
+                        onClick = onGenerateQuiz,
                         enabled = !generating,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
+                            contentColor = PureWhite
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -938,15 +963,11 @@ private fun PracticeQuizTab(
                             .testTag("generate_quiz_button")
                     ) {
                         if (generating) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                strokeWidth = 2.dp
-                            )
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = PureWhite, strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
                             Text("Test hazırlanıyor...")
                         } else {
-                            Text("Yeni Alıştırma Testi Oluştur", fontWeight = FontWeight.SemiBold)
+                            Text("Test Oluştur", fontWeight = FontWeight.SemiBold)
                         }
                     }
                     if (state.quizState is UiState.Error) {
@@ -965,8 +986,8 @@ private fun PracticeQuizTab(
             item {
                 EmptyStateCard(
                     icon = Icons.Outlined.Quiz,
-                    title = "Hazır alıştırma testi yok",
-                    description = "Yukarıdan ders seçerek sana özel 4 soruluk pekiştirme testi oluştur."
+                    title = "Henüz test oluşturulmadı",
+                    description = "Yukarıdaki butonla 4 soruluk karma bir pekiştirme testi oluşturabilirsin."
                 )
             }
         } else {
@@ -974,7 +995,6 @@ private fun PracticeQuizTab(
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -991,7 +1011,7 @@ private fun PracticeQuizTab(
                         )
                         if (quiz.submitted) {
                             Text(
-                                text = "${quiz.score} / ${quiz.questions.size} Doğru",
+                                text = "${quiz.score}/${quiz.questions.size} Doğru",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = SemanticColors.successContent(),
                                 fontWeight = FontWeight.Bold
@@ -1006,7 +1026,7 @@ private fun PracticeQuizTab(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    colors = CardDefaults.cardColors(containerColor = PureWhite),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
@@ -1020,11 +1040,7 @@ private fun PracticeQuizTab(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        Text(
-                            text = q.questionText,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Text(q.questionText, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
                         q.options.forEachIndexed { oIdx, opt ->
                             val isSelected = chosen == oIdx
                             val isCorrect = quiz.submitted && oIdx == q.correctIndex
@@ -1037,7 +1053,7 @@ private fun PracticeQuizTab(
                                     isCorrect -> SemanticColors.successContainer()
                                     isWrongSelected -> MaterialTheme.colorScheme.errorContainer
                                     isSelected -> MaterialTheme.colorScheme.primaryContainer
-                                    else -> MaterialTheme.colorScheme.surface
+                                    else -> PureWhite
                                 },
                                 border = BorderStroke(
                                     1.dp,
@@ -1080,7 +1096,7 @@ private fun PracticeQuizTab(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "Açıklama: ${q.explanation}",
+                                    text = q.explanation,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(10.dp)
@@ -1099,96 +1115,20 @@ private fun PracticeQuizTab(
                         onClick = onSubmitQuiz,
                         enabled = answeredCount > 0,
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SemanticColors.successContent(),
-                            contentColor = Color.White
-                        ),
+                        colors = ButtonDefaults.buttonColors(containerColor = SemanticColors.successContent(), contentColor = PureWhite),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp)
+                            .height(50.dp)
                             .testTag("submit_quiz_button")
                     ) {
                         Icon(Icons.Outlined.CheckCircle, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Testi Değerlendir ($answeredCount/$totalCount)", fontWeight = FontWeight.SemiBold)
+                        Text("Testi Bitir ($answeredCount/$totalCount)", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
         }
 
         item { Spacer(Modifier.height(16.dp)) }
-    }
-}
-
-@Composable
-private fun QuestionAnalysisCard(q: PrivateQuestion) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${q.subject} · ${q.topic}",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Text(
-                        text = q.errorType.ifBlank { "Analiz" },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            if (q.correctAnswer.isNotBlank()) {
-                Surface(shape = RoundedCornerShape(8.dp), color = SemanticColors.successContainer()) {
-                    Text(
-                        text = "Doğru: ${q.correctAnswer}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = SemanticColors.onSuccessContainer(),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-            if (q.studentWrongAnswer.isNotBlank()) {
-                Text(
-                    text = "Yanlış cevabın: ${q.studentWrongAnswer}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-            Text("Çözüm: ${q.solutionSummary}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
-            Text(
-                text = "Açıklama: ${q.explanation}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (q.studyRecommendations.isNotEmpty()) {
-                Text(
-                    "Çalışma Önerileri",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
-                )
-                q.studyRecommendations.forEach { rec ->
-                    Text("• $rec", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
-                }
-            }
-        }
     }
 }

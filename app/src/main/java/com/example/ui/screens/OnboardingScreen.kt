@@ -1,11 +1,24 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.example.core.QrHelper
+import com.example.ui.theme.SemanticColors
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -72,8 +85,18 @@ fun OnboardingScreen(
     initialName: String,
     isLoading: Boolean,
     errorMessage: String?,
-    onComplete: (displayName: String, role: UserRole, gradeLevel: Int, courseCode: String) -> Unit
+    onComplete: (
+        displayName: String,
+        role: UserRole,
+        gradeLevel: Int,
+        courseCode: String,
+        parentLinkCode: String,
+        teacherBranch: String,
+        teacherJoinCode: String
+    ) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var displayName by remember { mutableStateOf(initialName) }
     LaunchedEffect(initialName) {
         if (displayName.isBlank() && initialName.isNotBlank()) {
@@ -84,7 +107,46 @@ fun OnboardingScreen(
     var selectedStage by remember { mutableStateOf(GradeStage.HIGH_SCHOOL) }
     var selectedGrade by remember { mutableIntStateOf(12) }
     var optionalCourseCode by remember { mutableStateOf("") }
+    var parentLinkCode by remember { mutableStateOf("") }
+    var parentScanError by remember { mutableStateOf<String?>(null) }
+    var teacherBranch by remember { mutableStateOf("") }
+    var teacherJoinCode by remember { mutableStateOf("") }
     var showInstitutionRoles by remember { mutableStateOf(false) }
+
+    val galleryQrLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val decoded = QrHelper.decodeQrFromUri(context, uri)
+                if (!decoded.isNullOrBlank()) {
+                    parentLinkCode = QrHelper.parseLinkCode(decoded)
+                    parentScanError = null
+                } else {
+                    parentScanError = "Görselde geçerli bir QR kod bulunamadı."
+                }
+            }
+        }
+    }
+
+    fun startParentQrScan() {
+        parentScanError = null
+        try {
+            GmsBarcodeScanning.getClient(context).startScan()
+                .addOnSuccessListener { barcode ->
+                    val raw = barcode.rawValue
+                    if (!raw.isNullOrBlank()) {
+                        parentLinkCode = QrHelper.parseLinkCode(raw)
+                        parentScanError = null
+                    }
+                }
+                .addOnFailureListener {
+                    parentScanError = "Kamera tarayıcısı açılamadı. Galeriden QR seçebilir veya kodu yazabilirsiniz."
+                }
+        } catch (_: Exception) {
+            parentScanError = "QR tarayıcı başlatılamadı. Kodu elle girebilirsiniz."
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -257,6 +319,160 @@ fun OnboardingScreen(
                 }
             }
 
+            AnimatedVisibility(visible = selectedRole == UserRole.PARENT) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = PureWhite),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Column {
+                                Text(
+                                    text = "İlk Öğrencinizi Ekleyin",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "İsteğe bağlı — sonra da yeni öğrenci ekleyebilirsiniz.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = { startParentQrScan() },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = PureWhite),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("onboarding_parent_scan_qr_button")
+                        ) {
+                            Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Öğrenci QR Kodu Tara")
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                galleryQrLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Galeriden QR Görseli Seç")
+                        }
+
+                        OutlinedTextField(
+                            value = parentLinkCode,
+                            onValueChange = {
+                                parentLinkCode = it.uppercase()
+                                parentScanError = null
+                            },
+                            label = { Text("veya Öğrenci Bağlantı Kodu") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("onboarding_parent_code_input")
+                        )
+
+                        if (parentLinkCode.length >= 4) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = SemanticColors.successContainer(),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.CheckCircle,
+                                        contentDescription = null,
+                                        tint = SemanticColors.successContent(),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Kod hazır ($parentLinkCode) — profil oluşturulunca öğrenci eklenecek.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SemanticColors.onSuccessContainer(),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!parentScanError.isNullOrBlank()) {
+                            Text(
+                                text = parentScanError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = selectedRole == UserRole.TEACHER) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = PureWhite),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Öğretmen Bilgileri (İsteğe bağlı)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        OutlinedTextField(
+                            value = teacherBranch,
+                            onValueChange = { teacherBranch = it },
+                            label = { Text("Branş (örn. Matematik, Türkçe)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = teacherJoinCode,
+                            onValueChange = { teacherJoinCode = it.uppercase() },
+                            label = { Text("Kurs Öğretmen Katılım Kodu") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("onboarding_teacher_code_input")
+                        )
+                    }
+                }
+            }
+
             if (!errorMessage.isNullOrBlank()) {
                 Text(
                     text = errorMessage,
@@ -273,7 +489,10 @@ fun OnboardingScreen(
                         displayName,
                         selectedRole,
                         if (selectedRole == UserRole.STUDENT) selectedGrade else 0,
-                        optionalCourseCode
+                        optionalCourseCode,
+                        if (selectedRole == UserRole.PARENT) parentLinkCode else "",
+                        if (selectedRole == UserRole.TEACHER) teacherBranch else "",
+                        if (selectedRole == UserRole.TEACHER) teacherJoinCode else ""
                     )
                 },
                 enabled = !isLoading,

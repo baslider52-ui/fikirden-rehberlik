@@ -5,9 +5,13 @@ import com.example.R
 import com.example.core.OperationType
 import com.example.core.QrHelper
 import com.example.core.handleFirestoreError
+import com.example.model.AppNotification
 import com.example.model.BulkExam
+import com.example.model.ChatMessageDoc
+import com.example.model.ChatThread
 import com.example.model.Course
 import com.example.model.CourseClass
+import com.example.model.CourseTeacher
 import com.example.model.ExamSummary
 import com.example.model.GradeStage
 import com.example.model.PrivateQuestion
@@ -72,7 +76,8 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
         displayName: String,
         email: String,
         role: UserRole,
-        gradeLevel: Int
+        gradeLevel: Int,
+        branch: String = ""
     ): Result<UserProfile> {
         var docPath = "users/unknown"
         return try {
@@ -84,15 +89,19 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
             val safeGrade = if (role == UserRole.STUDENT) gradeLevel.coerceIn(5, 12) else 0
             val safeName = displayName.trim().take(100).ifBlank { "Kullanıcı" }
             val safeEmail = email.trim().take(150)
+            val safeBranch = branch.trim().take(80)
 
             if (existing.exists()) {
-                val updates = mapOf(
+                val updates = mutableMapOf<String, Any>(
                     "displayName" to safeName,
                     "role" to role.name,
                     "gradeLevel" to safeGrade,
                     "gradeStage" to stage.name,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (safeBranch.isNotBlank() || role == UserRole.TEACHER) {
+                    updates["branch"] = safeBranch
+                }
                 docRef.update(updates).await()
             } else {
                 val linkCode = if (role == UserRole.STUDENT) Curriculum.generateCode("FR") else ""
@@ -104,6 +113,7 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                     "gradeLevel" to safeGrade,
                     "gradeStage" to stage.name,
                     "linkCode" to linkCode,
+                    "branch" to safeBranch,
                     "parentIds" to emptyList<String>(),
                     "linkedStudentIds" to emptyList<String>(),
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -126,7 +136,15 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
             }
             val refreshed = docRef.get().await()
                 .toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                ?: UserProfile(userId = uid, displayName = safeName, email = safeEmail, role = role.name, gradeLevel = safeGrade, gradeStage = stage.name)
+                ?: UserProfile(
+                    userId = uid,
+                    displayName = safeName,
+                    email = safeEmail,
+                    role = role.name,
+                    gradeLevel = safeGrade,
+                    gradeStage = stage.name,
+                    branch = safeBranch
+                )
             Result.success(refreshed)
         } catch (e: CancellationException) {
             throw e
@@ -321,6 +339,203 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    // --- Real-Time Notifications ---
+    fun observeNotifications(userId: String): Flow<List<AppNotification>> = flow {
+        val path = "users/$userId/notifications"
+        emitAll(
+            db.collection("users").document(userId).collection("notifications")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(AppNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                }
+                .handleStreamError(OperationType.LIST, path, userId)
+        )
+    }
+
+    suspend fun sendNotification(
+        recipientId: String,
+        senderName: String,
+        title: String,
+        body: String,
+        type: String = "GENERAL"
+    ): Result<Unit> {
+        val cleanRecipient = recipientId.trim()
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        if (cleanRecipient.isBlank() || cleanRecipient == uid) return Result.success(Unit)
+        val safeType = if (type in setOf("EXAM", "COURSE", "PARENT_LINK", "TEACHER_ASSIGN", "GENERAL")) type else "GENERAL"
+        val safeTitle = title.trim().take(120).ifBlank { "Bildirim" }
+        val safeBody = body.trim().take(320).ifBlank { safeTitle }
+        return try {
+            db.collection("users").document(cleanRecipient).collection("notifications").document()
+                .set(
+                    mapOf(
+                        "recipientId" to cleanRecipient,
+                        "senderId" to uid,
+                        "senderName" to senderName.trim().take(100),
+                        "title" to safeTitle,
+                        "body" to safeBody,
+                        "type" to safeType,
+                        "read" to false,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markNotificationRead(notificationId: String) {
+        val uid = auth.currentUser?.uid ?: return
+        if (notificationId.isBlank()) return
+        runCatching {
+            db.collection("users").document(uid).collection("notifications").document(notificationId)
+                .update(
+                    mapOf(
+                        "read" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+        }
+    }
+
+    suspend fun markAllNotificationsRead(notificationIds: List<String>) {
+        val uid = auth.currentUser?.uid ?: return
+        notificationIds.filter { it.isNotBlank() }.take(100).forEach { id ->
+            runCatching {
+                db.collection("users").document(uid).collection("notifications").document(id)
+                    .update(
+                        mapOf(
+                            "read" to true,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+            }
+        }
+    }
+
+    // --- Strictly Private AI Chat History ---
+    fun observeChatThreads(userId: String): Flow<List<ChatThread>> = flow {
+        val path = "users/$userId/chatThreads"
+        emitAll(
+            db.collection("users").document(userId).collection("chatThreads")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(ChatThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
+                }
+                .handleStreamError(OperationType.LIST, path, userId)
+        )
+    }
+
+    fun observeThreadMessages(userId: String, threadId: String): Flow<List<ChatMessageDoc>> = flow {
+        val path = "users/$userId/chatThreads/$threadId/messages"
+        emitAll(
+            db.collection("users").document(userId)
+                .collection("chatThreads").document(threadId)
+                .collection("messages")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(ChatMessageDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                }
+                .handleStreamError(OperationType.LIST, path, userId)
+        )
+    }
+
+    suspend fun createChatThread(title: String, preview: String): Result<String> {
+        var docPath = "users/unknown/chatThreads"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid).collection("chatThreads").document()
+            docPath = ref.path
+            ref.set(
+                mapOf(
+                    "userId" to uid,
+                    "title" to title.trim().take(120).ifBlank { "Yeni Sohbet" },
+                    "preview" to preview.trim().take(240),
+                    "messageCount" to 0,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun appendChatMessage(
+        threadId: String,
+        sender: String,
+        text: String,
+        attachmentNames: List<String> = emptyList(),
+        hasError: Boolean = false,
+        nextMessageCount: Int? = null
+    ): Result<Unit> {
+        var docPath = "users/unknown/chatThreads/$threadId/messages"
+        return try {
+            val uid = requireUserId()
+            val safeSender = if (sender == "model") "model" else "user"
+            val threadRef = db.collection("users").document(uid).collection("chatThreads").document(threadId)
+            val msgRef = threadRef.collection("messages").document()
+            docPath = msgRef.path
+            val safeText = text.take(12000)
+            msgRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "sender" to safeSender,
+                    "text" to safeText,
+                    "attachmentNames" to attachmentNames.take(10),
+                    "hasError" to hasError,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            val threadUpdates = mutableMapOf<String, Any>(
+                "preview" to safeText.replace("\n", " ").trim().take(240),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (nextMessageCount != null) {
+                threadUpdates["messageCount"] = nextMessageCount.coerceIn(0, 5000)
+            }
+            runCatching { threadRef.update(threadUpdates).await() }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteChatThread(threadId: String): Result<Unit> {
+        var docPath = "users/unknown/chatThreads/$threadId"
+        return try {
+            val uid = requireUserId()
+            val threadRef = db.collection("users").document(uid).collection("chatThreads").document(threadId)
+            docPath = threadRef.path
+            val msgs = runCatching { threadRef.collection("messages").get().await() }.getOrNull()
+            msgs?.documents?.forEach { doc ->
+                runCatching { doc.reference.delete().await() }
+            }
+            threadRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
     // --- Shared Exam Summaries ---
     fun observeStudentExams(studentId: String): Flow<List<ExamSummary>> = flow {
         val path = "examSummaries"
@@ -389,6 +604,15 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
             ref.set(payload).await()
+            val stuLabel = exam.studentName.ifBlank { "Öğrenci" }
+            val examLabel = "${exam.publisher.trim()} · ${exam.bookletName.trim()}".trim(' ', '·')
+            val notifBody = "$stuLabel $examLabel denemesinden ${Curriculum.formatNet(exam.totalNet)} net yaptı."
+            resolvedParentIds.forEach { pid ->
+                sendNotification(pid, stuLabel, "Yeni Deneme Sonucu", notifBody, "EXAM")
+            }
+            resolvedTeacherIds.forEach { tid ->
+                sendNotification(tid, stuLabel, "Öğrenci Deneme Ekledi", notifBody, "EXAM")
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -438,7 +662,7 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
     }
 
     // --- Parent Link by Code ---
-    suspend fun linkStudentByCode(rawCode: String): Result<String> {
+    suspend fun linkStudentByCode(rawCode: String, parentName: String = "Veli"): Result<String> {
         val code = QrHelper.parseLinkCode(rawCode)
         val path = "linkCodes/$code"
         return try {
@@ -468,6 +692,14 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                     )
                 ).await()
 
+            sendNotification(
+                recipientId = studentId,
+                senderName = parentName,
+                title = "Veli Hesabı Bağlandı",
+                body = "${parentName.ifBlank { "Veliniz" }} hesabınızı QR/kod ile takip listesine ekledi.",
+                type = "PARENT_LINK"
+            )
+
             Result.success(studentName)
         } catch (e: CancellationException) {
             throw e
@@ -478,7 +710,7 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
     }
 
     // --- Course Join by Code ---
-    suspend fun joinCourseByCode(rawCode: String): Result<String> {
+    suspend fun joinCourseByCode(rawCode: String, studentName: String = "Öğrenci"): Result<String> {
         val code = rawCode.trim().uppercase()
         val path = "joinCodes/$code"
         return try {
@@ -530,11 +762,32 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                 mapOf(
                     "courseId" to courseId,
                     "classId" to classId,
+                    "className" to className.take(80),
                     "managerId" to managerId,
                     "teacherIds" to classTeacherIds,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+
+            val safeName = studentName.ifBlank { "Bir öğrenci" }
+            if (managerId.isNotBlank()) {
+                sendNotification(
+                    recipientId = managerId,
+                    senderName = safeName,
+                    title = "Yeni Öğrenci Katıldı",
+                    body = "$safeName, $className sınıfına katılım koduyla eklendi.",
+                    type = "COURSE"
+                )
+            }
+            classTeacherIds.forEach { tid ->
+                sendNotification(
+                    recipientId = tid,
+                    senderName = safeName,
+                    title = "Sınıfınıza Yeni Öğrenci",
+                    body = "$safeName, $className sınıfına katıldı.",
+                    type = "COURSE"
+                )
+            }
 
             Result.success("$courseName · $className")
         } catch (e: CancellationException) {
@@ -565,6 +818,7 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                     mapOf(
                         "courseId" to "",
                         "classId" to "",
+                        "className" to "",
                         "managerId" to "",
                         "teacherIds" to emptyList<String>(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -631,6 +885,17 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            runCatching {
+                db.collection("teacherJoinCodes").document(joinCode).set(
+                    mapOf(
+                        "courseId" to ref.id,
+                        "courseName" to cleanName,
+                        "managerId" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             Result.success(Course(id = ref.id, name = cleanName, managerId = uid, joinCode = joinCode))
         } catch (e: CancellationException) {
             throw e
@@ -638,6 +903,139 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
             handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
+    }
+
+    suspend fun ensureTeacherJoinCode(course: Course) {
+        val uid = auth.currentUser?.uid ?: return
+        if (course.id.isBlank() || course.joinCode.isBlank() || course.managerId != uid) return
+        val code = course.joinCode.trim().uppercase()
+        runCatching {
+            val ref = db.collection("teacherJoinCodes").document(code)
+            if (!ref.get().await().exists()) {
+                ref.set(
+                    mapOf(
+                        "courseId" to course.id,
+                        "courseName" to course.name.trim().take(120).ifBlank { "Kurs" },
+                        "managerId" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+        }
+    }
+
+    suspend fun regenerateTeacherJoinCode(course: Course): Result<String> {
+        val path = "courses/${course.id}"
+        return try {
+            val uid = requireUserId()
+            val newCode = Curriculum.generateCode("OG")
+            db.collection("teacherJoinCodes").document(newCode).set(
+                mapOf(
+                    "courseId" to course.id,
+                    "courseName" to course.name.trim().take(120).ifBlank { "Kurs" },
+                    "managerId" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            db.collection("courses").document(course.id).update(
+                mapOf(
+                    "joinCode" to newCode,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (course.joinCode.isNotBlank() && course.joinCode != newCode) {
+                runCatching { db.collection("teacherJoinCodes").document(course.joinCode).delete().await() }
+            }
+            Result.success(newCode)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun joinCourseAsTeacher(
+        rawCode: String,
+        displayName: String,
+        branch: String
+    ): Result<String> {
+        val code = rawCode.trim().uppercase()
+        val path = "teacherJoinCodes/$code"
+        return try {
+            val uid = requireUserId()
+            require(code.length >= 4) { "Geçersiz öğretmen katılım kodu." }
+            val codeSnap = db.collection("teacherJoinCodes").document(code).get().await()
+            if (!codeSnap.exists()) {
+                return Result.failure(IllegalArgumentException("Bu öğretmen katılım koduna ait kurs bulunamadı."))
+            }
+            val courseId = codeSnap.getString("courseId") ?: return Result.failure(IllegalStateException("Kurs bilgisi eksik."))
+            val courseName = codeSnap.getString("courseName") ?: "Kurs"
+            val managerId = codeSnap.getString("managerId") ?: return Result.failure(IllegalStateException("Yönetici bilgisi eksik."))
+            val safeName = displayName.trim().take(100).ifBlank { "Öğretmen" }
+            val safeBranch = branch.trim().take(80)
+
+            val teacherRef = db.collection("courses").document(courseId).collection("teachers").document(uid)
+            val existingTeacher = teacherRef.get().await()
+            if (existingTeacher.exists()) {
+                teacherRef.update(
+                    mapOf(
+                        "displayName" to safeName,
+                        "branch" to safeBranch,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                teacherRef.set(
+                    mapOf(
+                        "teacherId" to uid,
+                        "displayName" to safeName,
+                        "branch" to safeBranch,
+                        "courseId" to courseId,
+                        "managerId" to managerId,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "courseId" to courseId,
+                    "courseName" to courseName.take(120),
+                    "branch" to safeBranch,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            sendNotification(
+                recipientId = managerId,
+                senderName = safeName,
+                title = "Yeni Öğretmen Katıldı",
+                body = if (safeBranch.isNotBlank()) "$safeName ($safeBranch) kursunuza katıldı. Sınıflara atayabilirsiniz." else "$safeName kursunuza katıldı. Sınıflara atayabilirsiniz.",
+                type = "TEACHER_ASSIGN"
+            )
+
+            Result.success(courseName)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeCourseTeachers(courseId: String, managerUid: String): Flow<List<CourseTeacher>> = flow {
+        val path = "courses/$courseId/teachers"
+        emitAll(
+            db.collection("courses").document(courseId).collection("teachers")
+                .whereEqualTo("managerId", managerUid)
+                .snapshots()
+                .map { snap -> snap.toObjects(CourseTeacher::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .handleStreamError(OperationType.LIST, path, managerUid)
+        )
     }
 
     fun observeCourseClasses(courseId: String, managerUid: String): Flow<List<CourseClass>> = flow {
@@ -749,13 +1147,16 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
     suspend fun updateClassTeachers(
         courseId: String,
         classId: String,
+        className: String,
+        previousTeacherIds: List<String>,
         teacherIds: List<String>,
-        studentIds: List<String> = emptyList()
+        studentIds: List<String> = emptyList(),
+        managerName: String = "Kurs Yöneticisi"
     ): Result<Unit> {
         val path = "courses/$courseId/classes/$classId"
         return try {
-            requireUserId()
-            val boundedTeachers = teacherIds.take(20)
+            val uid = requireUserId()
+            val boundedTeachers = teacherIds.distinct().take(20)
             db.collection("courses").document(courseId).collection("classes").document(classId).update(
                 mapOf(
                     "teacherIds" to boundedTeachers,
@@ -771,6 +1172,46 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                         )
                     ).await()
                 }
+            }
+            // Keep existing examSummaries teacherIds in sync for manager-owned exams of this class
+            runCatching {
+                val examSnaps = db.collection("examSummaries")
+                    .whereEqualTo("managerId", uid)
+                    .get()
+                    .await()
+                examSnaps.documents
+                    .filter { it.getString("classId") == classId }
+                    .forEach { doc ->
+                        runCatching {
+                            doc.reference.update(
+                                mapOf(
+                                    "teacherIds" to boundedTeachers,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    }
+            }
+            val added = boundedTeachers.toSet() - previousTeacherIds.toSet()
+            val removed = previousTeacherIds.toSet() - boundedTeachers.toSet()
+            val label = className.ifBlank { "Sınıf" }
+            added.forEach { tid ->
+                sendNotification(
+                    recipientId = tid,
+                    senderName = managerName,
+                    title = "Yeni Sınıf Ataması",
+                    body = "$label sınıfına öğretmen olarak atandınız.",
+                    type = "TEACHER_ASSIGN"
+                )
+            }
+            removed.forEach { tid ->
+                sendNotification(
+                    recipientId = tid,
+                    senderName = managerName,
+                    title = "Sınıf Ataması Güncellendi",
+                    body = "$label sınıfındaki atamanız kaldırıldı.",
+                    type = "TEACHER_ASSIGN"
+                )
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -804,6 +1245,7 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                         mapOf(
                             "courseId" to "",
                             "classId" to "",
+                            "className" to "",
                             "managerId" to "",
                             "teacherIds" to emptyList<String>(),
                             "classRank" to 0,
@@ -937,6 +1379,20 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
         )
     }
 
+    fun observeCourseRankings(courseId: String): Flow<List<StudentSummary>> = flow {
+        val path = "studentSummaries"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("courseId", courseId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(StudentSummary::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.averageNet }
+                }
+                .handleStreamError(OperationType.LIST, path, auth.currentUser?.uid ?: courseId)
+        )
+    }
+
     fun observeExamsForTeacher(teacherUid: String): Flow<List<ExamSummary>> = flow {
         val path = "examSummaries"
         emitAll(
@@ -956,7 +1412,8 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
         examType: String,
         studentNets: Map<String, Double>,
         studentsById: Map<String, StudentSummary>,
-        allCourseStudents: List<StudentSummary>
+        allCourseStudents: List<StudentSummary>,
+        managerName: String = "Kurs Yönetimi"
     ): Result<Int> {
         val path = "examSummaries"
         return try {
@@ -966,6 +1423,17 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
             val safeDate = examDate.trim().take(30)
             val safeType = examType.trim().take(40)
             val examLabel = "$safePublisher · $safeBooklet".take(120)
+
+            // Precompute per-exam ranks within class and course based on this exam's nets
+            val classExamSorted = studentNets.entries.sortedByDescending { it.value }
+            val examClassRankMap = classExamSorted.mapIndexed { idx, entry -> entry.key to (idx + 1) }.toMap()
+            val examClassTotal = classExamSorted.size
+            val courseCombined = allCourseStudents.map { stu ->
+                val net = studentNets[stu.studentId] ?: stu.lastExamNet
+                stu.studentId to net
+            }.sortedByDescending { it.second }
+            val examCourseRankMap = courseCombined.mapIndexed { idx, entry -> entry.first to (idx + 1) }.toMap()
+            val examCourseTotal = courseCombined.size.coerceAtLeast(examClassTotal)
 
             var appliedCount = 0
             val updatedAverageByStudent = mutableMapOf<String, Double>()
@@ -982,6 +1450,8 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
             studentNets.forEach { (stuId, net) ->
                 val summary = studentsById[stuId] ?: return@forEach
                 val roundedNet = kotlin.math.round(net * 100.0) / 100.0
+                val cRank = examClassRankMap[stuId] ?: 0
+                val crRank = examCourseRankMap[stuId] ?: 0
                 val payload = mapOf(
                     "studentId" to stuId,
                     "studentName" to summary.displayName.ifBlank { "Öğrenci" }.take(100),
@@ -997,6 +1467,10 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                     "courseId" to cls.courseId,
                     "classId" to cls.id,
                     "managerId" to uid,
+                    "classRank" to cRank,
+                    "courseRank" to crRank,
+                    "classTotal" to examClassTotal,
+                    "courseTotal" to examCourseTotal,
                     "parentIds" to summary.parentIds.take(10),
                     "teacherIds" to cls.teacherIds.take(20),
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -1009,14 +1483,40 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                     updatedAverageByStudent[stuId] = newAvg
                     db.collection("studentSummaries").document(stuId).update(
                         mapOf(
+                            "className" to cls.name.take(80),
                             "lastExamNet" to roundedNet,
                             "lastExamName" to examLabel,
                             "averageNet" to newAvg,
-                            "generalEvaluation" to "Son deneme: ${Curriculum.formatNet(roundedNet)} net • Kurum ortalaması: ${Curriculum.formatNet(newAvg)} net.".take(800),
+                            "classRank" to cRank,
+                            "courseRank" to crRank,
+                            "generalEvaluation" to "Son deneme: ${Curriculum.formatNet(roundedNet)} net • Sınıf #$cRank • Kurs #$crRank.".take(800),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
                     appliedCount++
+                    val studentMsg = "$examLabel sonucunuz: ${Curriculum.formatNet(roundedNet)} net (Sınıf #$cRank/$examClassTotal, Kurs #$crRank/$examCourseTotal)."
+                    sendNotification(stuId, managerName, "Yeni Deneme Sonucu", studentMsg, "EXAM")
+                    summary.parentIds.forEach { pid ->
+                        sendNotification(
+                            pid,
+                            managerName,
+                            "Deneme Sonucu Yayınlandı",
+                            "${summary.displayName}: $studentMsg",
+                            "EXAM"
+                        )
+                    }
+                }
+            }
+
+            if (appliedCount > 0) {
+                cls.teacherIds.forEach { tid ->
+                    sendNotification(
+                        tid,
+                        managerName,
+                        "Toplu Deneme Yüklendi",
+                        "${cls.name} için $examLabel ($appliedCount öğrenci) sonuçları yayınlandı.",
+                        "EXAM"
+                    )
                 }
             }
 

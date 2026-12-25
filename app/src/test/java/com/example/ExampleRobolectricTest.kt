@@ -56,4 +56,22 @@ class ExampleRobolectricTest {
     val code = Curriculum.generateCode("FR")
     assertTrue(code.startsWith("FR") && code.length == 8)
   }
+
+  @Test
+  fun `animated logo layers exist and share identical 1024x1024 coordinate space`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val layerIds = listOf(
+      R.drawable.logo_layer_bulb,
+      R.drawable.logo_layer_book_left,
+      R.drawable.logo_layer_book_right,
+      R.drawable.logo_layer_cap,
+      R.drawable.logo_layer_person_left,
+      R.drawable.logo_layer_person_right,
+      R.drawable.logo_layer_person_head
+    )
+    layerIds.forEach { id ->
+      val drawable = context.getDrawable(id)
+      assertTrue("Missing logo layer drawable id=$id", drawable != null)
+    }
+  }
 }

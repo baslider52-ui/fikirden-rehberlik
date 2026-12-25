@@ -279,3 +279,263 @@ test("Hardened rules block summary squatting, multi-UID parent injection, and un
   );
 });
 
+test("Chat threads and messages are strictly owner-only", async () => {
+  const now = new Date(Date.now() - 1000);
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const parentDb = testEnv.authenticatedContext(PARENT_UID).firestore();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+
+  await assertSucceeds(
+    studentDb.collection("users").doc(STUDENT_UID).collection("chatThreads").doc("t1").set({
+      userId: STUDENT_UID,
+      title: "Türev Sorusu",
+      preview: "Bir fonksiyonun türevini nasıl alırım?",
+      messageCount: 2,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    studentDb
+      .collection("users")
+      .doc(STUDENT_UID)
+      .collection("chatThreads")
+      .doc("t1")
+      .collection("messages")
+      .doc("m1")
+      .set({
+        userId: STUDENT_UID,
+        sender: "user",
+        text: "Bu soruyu çözer misin?",
+        attachmentNames: ["soru.jpg"],
+        hasError: false,
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+
+  await assertFails(parentDb.collection("users").doc(STUDENT_UID).collection("chatThreads").doc("t1").get());
+  await assertFails(teacherDb.collection("users").doc(STUDENT_UID).collection("chatThreads").get());
+  await assertFails(
+    parentDb
+      .collection("users")
+      .doc(STUDENT_UID)
+      .collection("chatThreads")
+      .doc("t1")
+      .collection("messages")
+      .get()
+  );
+});
+
+test("Notifications allow authenticated unread creation and strictly owner-only read/markRead", async () => {
+  const now = new Date(Date.now() - 1000);
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const managerDb = testEnv.authenticatedContext(MANAGER_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+
+  // Manager sends unread notification to student
+  await assertSucceeds(
+    managerDb.collection("users").doc(STUDENT_UID).collection("notifications").doc("n1").set({
+      recipientId: STUDENT_UID,
+      senderId: MANAGER_UID,
+      senderName: "Murat Mudur",
+      title: "Yeni Deneme Sonucu",
+      body: "Özdebir TYT sonucunuz yayınlandı.",
+      type: "EXAM",
+      read: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Cannot create pre-read or spoofed senderId
+  await assertFails(
+    managerDb.collection("users").doc(STUDENT_UID).collection("notifications").doc("n2").set({
+      recipientId: STUDENT_UID,
+      senderId: MANAGER_UID,
+      senderName: "Murat",
+      title: "Sahte",
+      body: "Pre-read",
+      type: "GENERAL",
+      read: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    strangerDb.collection("users").doc(STUDENT_UID).collection("notifications").doc("n3").set({
+      recipientId: STUDENT_UID,
+      senderId: MANAGER_UID,
+      senderName: "Spoof",
+      title: "Spoof",
+      body: "Spoofed sender",
+      type: "GENERAL",
+      read: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Only owner can read and mark read
+  await assertFails(strangerDb.collection("users").doc(STUDENT_UID).collection("notifications").doc("n1").get());
+  await assertSucceeds(studentDb.collection("users").doc(STUDENT_UID).collection("notifications").doc("n1").get());
+  await assertSucceeds(
+    studentDb.collection("users").doc(STUDENT_UID).collection("notifications").doc("n1").update({
+      read: true,
+      updatedAt: now,
+    })
+  );
+});
+
+test("Teacher join codes deny list scraping and allow teacher self-registration with valid course manager", async () => {
+  const now = new Date(Date.now() - 1000);
+  const managerDb = testEnv.authenticatedContext(MANAGER_UID).firestore();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+
+  await assertSucceeds(
+    managerDb.collection("courses").doc("c1").set({
+      name: "Bilim Kurs",
+      managerId: MANAGER_UID,
+      joinCode: "TCH123",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    managerDb.collection("teacherJoinCodes").doc("TCH123").set({
+      courseId: "c1",
+      courseName: "Bilim Kurs",
+      managerId: MANAGER_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(teacherDb.collection("teacherJoinCodes").doc("TCH123").get());
+  await assertFails(teacherDb.collection("teacherJoinCodes").get());
+
+  // Teacher registers themselves with real course managerId
+  await assertSucceeds(
+    teacherDb.collection("courses").doc("c1").collection("teachers").doc(TEACHER_UID).set({
+      teacherId: TEACHER_UID,
+      displayName: "Selin Hoca",
+      branch: "Matematik",
+      courseId: "c1",
+      managerId: MANAGER_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Wrong managerId rejected
+  await assertFails(
+    strangerDb.collection("courses").doc("c1").collection("teachers").doc(STRANGER_UID).set({
+      teacherId: STRANGER_UID,
+      displayName: "Fake",
+      branch: "Fizik",
+      courseId: "c1",
+      managerId: STRANGER_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Manager and teacher itself can read roster; stranger denied
+  await assertSucceeds(managerDb.collection("courses").doc("c1").collection("teachers").doc(TEACHER_UID).get());
+  await assertSucceeds(teacherDb.collection("courses").doc("c1").collection("teachers").doc(TEACHER_UID).get());
+  await assertFails(strangerDb.collection("courses").doc("c1").collection("teachers").doc(TEACHER_UID).get());
+});
+
+test("Same-course students can read course rankings while other courses are denied", async () => {
+  const now = new Date(Date.now() - 1000);
+  const studentADb = testEnv.authenticatedContext("student_a").firestore();
+  const studentBDb = testEnv.authenticatedContext("student_b").firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+
+  const baseProfile = (uid, courseId) => ({
+    userId: uid,
+    displayName: uid,
+    email: `${uid}@example.com`,
+    role: "STUDENT",
+    gradeLevel: 12,
+    gradeStage: "HIGH_SCHOOL",
+    linkCode: "LINK12",
+    courseId,
+    classId: "cls1",
+    courseName: "Kurs A",
+    className: "12-A",
+    branch: "",
+    parentIds: [],
+    linkedStudentIds: [],
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await assertSucceeds(studentADb.collection("users").doc("student_a").set(baseProfile("student_a", "course_alpha")));
+  await assertSucceeds(studentBDb.collection("users").doc("student_b").set(baseProfile("student_b", "course_alpha")));
+  await assertSucceeds(strangerDb.collection("users").doc(STRANGER_UID).set(baseProfile(STRANGER_UID, "course_beta")));
+
+  await assertSucceeds(
+    studentADb.collection("studentSummaries").doc("student_a").set({
+      studentId: "student_a",
+      displayName: "Ali",
+      gradeLevel: 12,
+      gradeStage: "HIGH_SCHOOL",
+      averageNet: 88.5,
+      lastExamNet: 91.0,
+      lastExamName: "TYT-1",
+      classRank: 1,
+      courseRank: 1,
+      generalEvaluation: "",
+      courseId: "course_alpha",
+      classId: "cls1",
+      className: "12-A",
+      managerId: MANAGER_UID,
+      parentIds: [],
+      teacherIds: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Same-course student B can read ranking list
+  await assertSucceeds(studentBDb.collection("studentSummaries").where("courseId", "==", "course_alpha").get());
+  // Cross-course stranger is denied
+  await assertFails(strangerDb.collection("studentSummaries").where("courseId", "==", "course_alpha").get());
+  await assertFails(strangerDb.collection("studentSummaries").doc("student_a").get());
+});
+
+test("ExamSummary accepts class and course rank fields", async () => {
+  const now = new Date(Date.now() - 1000);
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+
+  await assertSucceeds(
+    studentDb.collection("examSummaries").doc("ranked_exam").set({
+      studentId: STUDENT_UID,
+      studentName: "Elif Yilmaz",
+      publisher: "3D",
+      bookletName: "TG-2",
+      examDate: "20.11.2026",
+      examType: "TYT",
+      totalNet: 92.25,
+      totalCorrect: 96,
+      totalWrong: 15,
+      totalBlank: 9,
+      subjectResults: [],
+      courseId: "course_alpha",
+      classId: "cls1",
+      managerId: MANAGER_UID,
+      classRank: 2,
+      courseRank: 5,
+      classTotal: 24,
+      courseTotal: 110,
+      parentIds: [],
+      teacherIds: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});

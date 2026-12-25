@@ -65,7 +65,9 @@ import com.example.model.SubjectResult
 import com.example.ui.FikirdenUiState
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.NetTrendChart
+import com.example.ui.components.NotificationBellButton
 import com.example.ui.components.SubjectBarChart
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SemanticColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -82,7 +84,8 @@ fun StudentExamsScreen(
         examType: String,
         pdfAttachedName: String,
         subjectResults: List<SubjectResult>
-    ) -> Unit
+    ) -> Unit,
+    onOpenNotifications: () -> Unit
 ) {
     val gradeLevel = state.activeGradeLevel
     val subjects = remember(gradeLevel) { Curriculum.subjectsForGrade(gradeLevel) }
@@ -94,13 +97,20 @@ fun StudentExamsScreen(
     val chartValues = remember(state.exams) {
         state.exams.map { it.totalNet }
     }
+    val myRank = remember(state.rankings, state.profile?.userId) {
+        state.rankings.firstOrNull { it.studentId == state.profile?.userId }
+    }
+    val totalInCourse = state.rankings.size
+    val totalInClass = remember(state.rankings, myRank?.className) {
+        if (myRank == null) 0 else state.rankings.count { it.className == myRank.className }.coerceAtLeast(1)
+    }
     var showAddSheet by remember { mutableStateOf(false) }
     var expandedExamId by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(PureWhite),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -123,15 +133,69 @@ fun StudentExamsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Button(
-                    onClick = { showAddSheet = true },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
-                    modifier = Modifier.testTag("add_exam_button")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    NotificationBellButton(
+                        unreadCount = state.unreadNotificationCount,
+                        onClick = onOpenNotifications
+                    )
+                    Button(
+                        onClick = { showAddSheet = true },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = PureWhite),
+                        modifier = Modifier.testTag("add_exam_button")
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Ekle")
+                    }
+                }
+            }
+        }
+
+        if (myRank != null && (myRank.classRank > 0 || myRank.courseRank > 0)) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Outlined.Add, contentDescription = null)
-                    Spacer(Modifier.width(4.dp))
-                    Text("Deneme")
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Sınıf Sıram", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = if (totalInClass > 1) "#${myRank.classRank} / $totalInClass" else "#${myRank.classRank}",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Kurs Sıram", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = if (totalInCourse > 1) "#${myRank.courseRank} / $totalInCourse" else "#${myRank.courseRank}",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -231,6 +295,39 @@ fun StudentExamsScreen(
                                     imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                                     contentDescription = "Detay"
                                 )
+                            }
+                        }
+
+                        if (exam.classRank > 0 || exam.courseRank > 0) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (exam.classRank > 0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer
+                                    ) {
+                                        Text(
+                                            text = if (exam.classTotal > 0) "Sınıf #${exam.classRank}/${exam.classTotal}" else "Sınıf #${exam.classRank}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                if (exam.courseRank > 0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Text(
+                                            text = if (exam.courseTotal > 0) "Kurs #${exam.courseRank}/${exam.courseTotal}" else "Kurs #${exam.courseRank}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
 

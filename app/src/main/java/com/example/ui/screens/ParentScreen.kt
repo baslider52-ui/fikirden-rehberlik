@@ -61,8 +61,9 @@ import com.example.ui.FikirdenUiState
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MetricStatCard
 import com.example.ui.components.NetTrendChart
-import com.example.ui.components.PrivacyNoticeCard
+import com.example.ui.components.NotificationBellButton
 import com.example.ui.components.SubjectBarChart
+import com.example.ui.theme.PureWhite
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import kotlinx.coroutines.launch
 
@@ -71,7 +72,8 @@ fun ParentScreen(
     state: FikirdenUiState,
     showExamsOnly: Boolean,
     onSelectChild: (String) -> Unit,
-    onLinkStudentCode: (String) -> Unit
+    onLinkStudentCode: (String) -> Unit,
+    onOpenNotifications: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -126,7 +128,7 @@ fun ParentScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(PureWhite),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -144,13 +146,17 @@ fun ParentScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Genel gelişim takibi",
+                        text = state.selectedChild?.let { "${it.displayName} • ${it.gradeLevel}. Sınıf" } ?: "Öğrenci gelişim takibi",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                if (state.linkedStudents.isNotEmpty()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (state.linkedStudents.isNotEmpty()) {
                     Box {
                         Surface(
                             onClick = { dropdownExpanded = true },
@@ -200,14 +206,14 @@ fun ParentScreen(
                             )
                         }
                     }
+                    }
+
+                    NotificationBellButton(
+                        unreadCount = state.unreadNotificationCount,
+                        onClick = onOpenNotifications
+                    )
                 }
             }
-        }
-
-        item {
-            PrivacyNoticeCard(
-                text = "Veli görünümünde yalnızca genel deneme sonuçları, ders gelişimi ve genel değerlendirme paylaşılır. Öğrencinin özel soru fotoğrafları ve sohbeti gizlidir."
-            )
         }
 
         if (state.linkedStudents.isEmpty()) {

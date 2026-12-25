@@ -9,10 +9,13 @@ import com.example.data.Curriculum
 import com.example.data.FikirdenRepository
 import com.example.data.FirebaseAiRepository
 import com.example.data.QuestionAttachment
+import com.example.model.AppNotification
 import com.example.model.BulkExam
 import com.example.model.ChatMessage
+import com.example.model.ChatThread
 import com.example.model.Course
 import com.example.model.CourseClass
+import com.example.model.CourseTeacher
 import com.example.model.ExamSummary
 import com.example.model.GeneratedQuiz
 import com.example.model.GradeStage
@@ -48,14 +51,20 @@ data class FikirdenUiState(
     val snackMessage: String? = null,
     val errorMessage: String? = null,
 
+    // Notifications (all roles, real-time)
+    val notifications: List<AppNotification> = emptyList(),
+    val latestIncomingNotification: AppNotification? = null,
+
     // Student data
     val books: List<ResourceBook> = emptyList(),
     val exams: List<ExamSummary> = emptyList(),
     val privateQuestions: List<PrivateQuestion> = emptyList(),
     val rankings: List<RankedStudent> = emptyList(),
 
-    // AI Question Analysis, Conversational Chat & Quiz
+    // AI Question Analysis, Conversational Chat History & Quiz
     val aiAnalysisState: UiState<PrivateQuestion> = UiState.Idle,
+    val chatThreads: List<ChatThread> = emptyList(),
+    val activeThreadId: String? = null,
     val chatMessages: List<ChatMessage> = emptyList(),
     val isChatSending: Boolean = false,
     val quizState: UiState<GeneratedQuiz> = UiState.Idle,
@@ -74,12 +83,14 @@ data class FikirdenUiState(
     // Course Manager data
     val managedCourse: Course? = null,
     val courseClasses: List<CourseClass> = emptyList(),
+    val courseTeachers: List<CourseTeacher> = emptyList(),
     val teachers: List<TeacherPerson> = emptyList(),
     val bulkExams: List<BulkExam> = emptyList()
 ) {
     val activeRole: UserRole get() = profile?.parsedRole ?: UserRole.STUDENT
     val activeGradeLevel: Int get() = profile?.gradeLevel?.takeIf { it in 5..12 } ?: 12
     val activeStage: GradeStage get() = GradeStage.fromGrade(activeGradeLevel)
+    val unreadNotificationCount: Int get() = notifications.count { !it.read }
     val selectedChild: StudentSummary? get() = linkedStudents.firstOrNull { it.studentId == selectedChildId } ?: linkedStudents.firstOrNull()
     val selectedTeacherStudent: StudentSummary? get() = assignedStudents.firstOrNull { it.studentId == selectedTeacherStudentId } ?: assignedStudents.firstOrNull()
 }
@@ -96,22 +107,31 @@ class FikirdenViewModel(
     val uiState: StateFlow<FikirdenUiState> = _uiState.asStateFlow()
 
     private var profileJob: Job? = null
+    private var notificationsJob: Job? = null
     private var booksJob: Job? = null
     private var examsJob: Job? = null
     private var questionsJob: Job? = null
+    private var chatThreadsJob: Job? = null
+    private var chatMessagesJob: Job? = null
     private var ownSummaryJob: Job? = null
+    private var courseRankingsJob: Job? = null
     private var linkedJob: Job? = null
     private var teacherJob: Job? = null
     private var teacherExamsJob: Job? = null
     private var courseJob: Job? = null
+    private var courseTeachersJob: Job? = null
     private var managerStudentsJob: Job? = null
     private var classesJob: Job? = null
     private var bulkExamsJob: Job? = null
     private var lastObservedRole: UserRole? = null
     private var lastObservedCourseId: String? = null
+    private var lastObservedStudentCourseId: String? = null
     private var lastSharingSignature: String? = null
     private var ownStudentSummary: StudentSummary? = null
     private var cachedTeacherExams: List<ExamSummary> = emptyList()
+    private var cachedCourseRankingStudents: List<StudentSummary> = emptyList()
+    private var notificationsPrimed: Boolean = false
+    private val seenNotificationIds = mutableSetOf<String>()
 
     init {
         startAuthenticatedObservers()
@@ -145,7 +165,34 @@ class FikirdenViewModel(
                         }
                         if (roleChanged) {
                             attachRoleListeners(profile)
+                        } else if (profile.parsedRole == UserRole.STUDENT && profile.courseId != lastObservedStudentCourseId) {
+                            attachStudentCourseRankingsListener(profile.courseId)
                         }
+                    }
+                }
+        }
+
+        notificationsJob?.cancel()
+        notificationsJob = viewModelScope.launch {
+            repository.observeNotifications(currentUserId)
+                .catch { /* Non-fatal if notifications listener fails briefly */ }
+                .collect { items ->
+                    var newlyArrived: AppNotification? = null
+                    if (!notificationsPrimed) {
+                        notificationsPrimed = true
+                        items.forEach { seenNotificationIds.add(it.id) }
+                    } else {
+                        val fresh = items.firstOrNull { !it.read && it.id !in seenNotificationIds }
+                        items.forEach { seenNotificationIds.add(it.id) }
+                        if (fresh != null) {
+                            newlyArrived = fresh
+                        }
+                    }
+                    _uiState.update {
+                        it.copy(
+                            notifications = items,
+                            latestIncomingNotification = newlyArrived ?: it.latestIncomingNotification
+                        )
                     }
                 }
         }
@@ -155,18 +202,24 @@ class FikirdenViewModel(
         booksJob?.cancel()
         examsJob?.cancel()
         questionsJob?.cancel()
+        chatThreadsJob?.cancel()
+        chatMessagesJob?.cancel()
         ownSummaryJob?.cancel()
+        courseRankingsJob?.cancel()
         linkedJob?.cancel()
         teacherJob?.cancel()
         teacherExamsJob?.cancel()
         courseJob?.cancel()
+        courseTeachersJob?.cancel()
         managerStudentsJob?.cancel()
         classesJob?.cancel()
         bulkExamsJob?.cancel()
         lastObservedCourseId = null
+        lastObservedStudentCourseId = null
         lastSharingSignature = null
         ownStudentSummary = null
         cachedTeacherExams = emptyList()
+        cachedCourseRankingStudents = emptyList()
 
         when (profile.parsedRole) {
             UserRole.STUDENT -> {
@@ -185,6 +238,11 @@ class FikirdenViewModel(
                         .catch { handleStreamFailure("Sorular yüklenemedi", it) }
                         .collect { qs -> _uiState.update { it.copy(privateQuestions = qs) } }
                 }
+                chatThreadsJob = viewModelScope.launch {
+                    repository.observeChatThreads(currentUserId)
+                        .catch { /* Non-fatal if history empty or offline */ }
+                        .collect { threads -> _uiState.update { it.copy(chatThreads = threads) } }
+                }
                 ownSummaryJob = viewModelScope.launch {
                     repository.observeOwnStudentSummary(currentUserId)
                         .catch { /* Non-fatal if summary not created yet */ }
@@ -202,24 +260,32 @@ class FikirdenViewModel(
                                     lastSharingSignature = sig
                                     launch { repository.syncStudentSharingLinksToExams(summary) }
                                 }
+                                if (summary.courseId != lastObservedStudentCourseId) {
+                                    attachStudentCourseRankingsListener(summary.courseId)
+                                }
                             }
-                            val ownRanking = if (summary != null && (summary.classRank > 0 || summary.courseRank > 0)) {
-                                listOf(
-                                    RankedStudent(
-                                        studentId = summary.studentId,
-                                        name = summary.displayName,
-                                        className = _uiState.value.profile?.className.orEmpty(),
-                                        averageNet = summary.averageNet,
-                                        lastNet = summary.lastExamNet,
-                                        classRank = summary.classRank,
-                                        courseRank = summary.courseRank
+                            if (cachedCourseRankingStudents.isEmpty()) {
+                                val ownRanking = if (summary != null && (summary.classRank > 0 || summary.courseRank > 0)) {
+                                    listOf(
+                                        RankedStudent(
+                                            studentId = summary.studentId,
+                                            name = summary.displayName,
+                                            className = summary.className.ifBlank { _uiState.value.profile?.className.orEmpty() },
+                                            averageNet = summary.averageNet,
+                                            lastNet = summary.lastExamNet,
+                                            classRank = summary.classRank,
+                                            courseRank = summary.courseRank
+                                        )
                                     )
-                                )
-                            } else {
-                                emptyList()
+                                } else {
+                                    emptyList()
+                                }
+                                _uiState.update { it.copy(rankings = ownRanking) }
                             }
-                            _uiState.update { it.copy(rankings = ownRanking) }
                         }
+                }
+                if (profile.courseId.isNotBlank()) {
+                    attachStudentCourseRankingsListener(profile.courseId)
                 }
             }
             UserRole.PARENT -> {
@@ -280,6 +346,7 @@ class FikirdenViewModel(
                             _uiState.update { it.copy(managedCourse = active) }
                             if (active != null && active.id != lastObservedCourseId) {
                                 lastObservedCourseId = active.id
+                                launch { repository.ensureTeacherJoinCode(active) }
                                 observeCourseDetails(active.id)
                             }
                         }
@@ -353,13 +420,34 @@ class FikirdenViewModel(
                 RankedStudent(
                     studentId = s.studentId,
                     name = s.displayName,
-                    className = classNames[s.classId].orEmpty().ifBlank { "${s.gradeLevel}. Sınıf" },
+                    className = classNames[s.classId].orEmpty()
+                        .ifBlank { s.className }
+                        .ifBlank { "${s.gradeLevel}. Sınıf" },
                     averageNet = s.averageNet,
                     lastNet = s.lastExamNet,
                     classRank = classRanks[s.studentId] ?: (idx + 1),
                     courseRank = idx + 1
                 )
             }
+    }
+
+    private fun attachStudentCourseRankingsListener(courseId: String) {
+        lastObservedStudentCourseId = courseId
+        courseRankingsJob?.cancel()
+        if (courseId.isBlank()) {
+            cachedCourseRankingStudents = emptyList()
+            _uiState.update { it.copy(rankings = emptyList()) }
+            return
+        }
+        courseRankingsJob = viewModelScope.launch {
+            repository.observeCourseRankings(courseId)
+                .catch { /* Keep fallback ranking silently if unavailable */ }
+                .collect { students ->
+                    cachedCourseRankingStudents = students
+                    val ranked = computeManagerRankings(students, emptyList())
+                    _uiState.update { it.copy(rankings = ranked) }
+                }
+        }
     }
 
     private fun sortExamsChronologically(exams: List<ExamSummary>): List<ExamSummary> {
@@ -383,6 +471,25 @@ class FikirdenViewModel(
                         s.copy(
                             courseClasses = classes,
                             rankings = computeManagerRankings(s.assignedStudents, classes)
+                        )
+                    }
+                }
+        }
+        courseTeachersJob?.cancel()
+        courseTeachersJob = viewModelScope.launch {
+            repository.observeCourseTeachers(courseId, currentUserId)
+                .catch { /* Non-fatal if roster empty */ }
+                .collect { roster ->
+                    _uiState.update { s ->
+                        s.copy(
+                            courseTeachers = roster,
+                            teachers = roster.map { t ->
+                                TeacherPerson(
+                                    id = t.teacherId,
+                                    name = t.displayName,
+                                    branch = t.branch.ifBlank { "Branş Belirtilmedi" }
+                                )
+                            }
                         )
                     }
                 }
@@ -430,11 +537,28 @@ class FikirdenViewModel(
         _uiState.update { it.copy(snackMessage = null, errorMessage = null) }
     }
 
+    fun consumeIncomingNotification() {
+        _uiState.update { it.copy(latestIncomingNotification = null) }
+    }
+
+    fun markNotificationRead(notificationId: String) {
+        viewModelScope.launch { repository.markNotificationRead(notificationId) }
+    }
+
+    fun markAllNotificationsRead() {
+        val unreadIds = _uiState.value.notifications.filter { !it.read }.map { it.id }
+        if (unreadIds.isEmpty()) return
+        viewModelScope.launch { repository.markAllNotificationsRead(unreadIds) }
+    }
+
     fun completeOnboarding(
         displayName: String,
         role: UserRole,
         gradeLevel: Int,
-        optionalCourseCode: String
+        optionalCourseCode: String,
+        parentLinkCode: String = "",
+        teacherBranch: String = "",
+        teacherJoinCode: String = ""
     ) {
         val safeName = displayName.trim().ifBlank { initialDisplayName.ifBlank { "Kullanıcı" } }
         viewModelScope.launch {
@@ -443,7 +567,8 @@ class FikirdenViewModel(
                 displayName = safeName,
                 email = initialEmail,
                 role = role,
-                gradeLevel = gradeLevel
+                gradeLevel = gradeLevel,
+                branch = teacherBranch
             )
             result.onSuccess { profile ->
                 _uiState.update {
@@ -456,6 +581,12 @@ class FikirdenViewModel(
                 }
                 if (role == UserRole.STUDENT && optionalCourseCode.isNotBlank()) {
                     joinCourse(optionalCourseCode)
+                }
+                if (role == UserRole.PARENT && parentLinkCode.isNotBlank()) {
+                    linkStudentByQrOrCode(parentLinkCode)
+                }
+                if (role == UserRole.TEACHER && teacherJoinCode.isNotBlank()) {
+                    joinCourseAsTeacher(teacherJoinCode, teacherBranch)
                 }
             }.onFailure { e ->
                 _uiState.update {
@@ -490,10 +621,30 @@ class FikirdenViewModel(
             _uiState.update { it.copy(errorMessage = "Lütfen geçerli bir kurs katılım kodu girin.") }
             return
         }
+        val studentName = _uiState.value.profile?.displayName.orEmpty().ifBlank { "Öğrenci" }
         viewModelScope.launch {
-            repository.joinCourseByCode(clean)
+            repository.joinCourseByCode(clean, studentName)
                 .onSuccess { info ->
                     _uiState.update { it.copy(snackMessage = "Kursa katılındı: $info") }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Kursa katılınamadı.") }
+                }
+        }
+    }
+
+    fun joinCourseAsTeacher(code: String, branch: String) {
+        val clean = code.trim().uppercase()
+        if (clean.length < 4) {
+            _uiState.update { it.copy(errorMessage = "Lütfen geçerli bir öğretmen katılım kodu girin.") }
+            return
+        }
+        val teacherName = _uiState.value.profile?.displayName.orEmpty().ifBlank { initialDisplayName.ifBlank { "Öğretmen" } }
+        val safeBranch = branch.trim().ifBlank { _uiState.value.profile?.branch.orEmpty() }
+        viewModelScope.launch {
+            repository.joinCourseAsTeacher(clean, teacherName, safeBranch)
+                .onSuccess { courseName ->
+                    _uiState.update { it.copy(snackMessage = "$courseName kursuna katıldınız. Yönetici sınıf ataması yaptığında öğrencileriniz burada görünecek.") }
                 }
                 .onFailure { e ->
                     _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Kursa katılınamadı.") }
@@ -691,15 +842,18 @@ class FikirdenViewModel(
         val time = nowTimeLabel()
         val historySnapshot = _uiState.value.chatMessages
         val grade = _uiState.value.activeGradeLevel
+        val existingThreadId = _uiState.value.activeThreadId
+        val attNames = attachments.map { it.displayName }
 
+        val displayUserText = cleanText.ifBlank { "Bu soruyu analiz edip adım adım çözer misin?" }
         val userMsg = ChatMessage(
             id = UUID.randomUUID().toString(),
             isUser = true,
-            text = cleanText.ifBlank { "Bu soruyu adım adım çözer misin?" },
-            attachmentNames = attachments.map { it.displayName },
+            text = displayUserText,
+            attachmentNames = attNames,
             attachmentUris = attachments.map { it.uri.toString() },
             attachmentIsPdf = attachments.map { it.isPdf },
-            subject = subject,
+            subject = "",
             timestampLabel = time
         )
         val assistantMsgId = UUID.randomUUID().toString()
@@ -707,7 +861,7 @@ class FikirdenViewModel(
             id = assistantMsgId,
             isUser = false,
             text = "",
-            subject = subject,
+            subject = "",
             isStreaming = true,
             timestampLabel = time
         )
@@ -720,6 +874,25 @@ class FikirdenViewModel(
         }
 
         viewModelScope.launch {
+            // Ensure a persistent chat thread exists before saving turns
+            val threadId = existingThreadId ?: run {
+                val title = displayUserText.replace("\n", " ").trim().take(48).ifBlank {
+                    attNames.firstOrNull()?.take(48) ?: "Yeni Sohbet"
+                }
+                repository.createChatThread(title = title, preview = displayUserText).getOrNull()
+                    ?.also { newId -> _uiState.update { it.copy(activeThreadId = newId) } }
+            }
+            if (threadId != null) {
+                repository.appendChatMessage(
+                    threadId = threadId,
+                    sender = "user",
+                    text = displayUserText,
+                    attachmentNames = attNames,
+                    hasError = false,
+                    nextMessageCount = historySnapshot.size + 1
+                )
+            }
+
             val result = aiRepository.chatWithTutor(
                 context = context,
                 subject = subject,
@@ -756,14 +929,24 @@ class FikirdenViewModel(
                         }
                     )
                 }
+                if (threadId != null) {
+                    repository.appendChatMessage(
+                        threadId = threadId,
+                        sender = "model",
+                        text = reply,
+                        hasError = false,
+                        nextMessageCount = historySnapshot.size + 2
+                    )
+                }
             }.onFailure { err ->
+                val errorText = err.localizedMessage ?: "Şu an yanıt veremedim. Lütfen tekrar deneyin."
                 _uiState.update { s ->
                     s.copy(
                         isChatSending = false,
                         chatMessages = s.chatMessages.map { msg ->
                             if (msg.id == assistantMsgId) {
                                 msg.copy(
-                                    text = err.localizedMessage ?: "Şu an yanıt veremedim. Lütfen tekrar deneyin.",
+                                    text = errorText,
                                     isStreaming = false,
                                     isError = true,
                                     timestampLabel = nowTimeLabel()
@@ -776,9 +959,49 @@ class FikirdenViewModel(
         }
     }
 
+    fun openChatThread(threadId: String) {
+        if (_uiState.value.isChatSending) return
+        chatMessagesJob?.cancel()
+        _uiState.update { it.copy(activeThreadId = threadId, chatMessages = emptyList()) }
+        val fmt = SimpleDateFormat("HH:mm", Locale.forLanguageTag("tr-TR"))
+        chatMessagesJob = viewModelScope.launch {
+            repository.observeThreadMessages(currentUserId, threadId)
+                .catch { handleStreamFailure("Sohbet geçmişi açılamadı", it) }
+                .collect { docs ->
+                    val mapped = docs.map { d ->
+                        ChatMessage(
+                            id = d.id,
+                            isUser = d.sender == "user",
+                            text = d.text,
+                            attachmentNames = d.attachmentNames,
+                            isError = d.hasError,
+                            timestampLabel = d.createdAt?.toDate()?.let { fmt.format(it) }.orEmpty()
+                        )
+                    }
+                    _uiState.update { it.copy(chatMessages = mapped) }
+                }
+        }
+    }
+
+    fun deleteChatThread(threadId: String) {
+        viewModelScope.launch {
+            repository.deleteChatThread(threadId)
+                .onSuccess {
+                    if (_uiState.value.activeThreadId == threadId) {
+                        clearChat()
+                    }
+                    _uiState.update { it.copy(snackMessage = "Sohbet silindi.") }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Sohbet silinemedi.") }
+                }
+        }
+    }
+
     fun clearChat() {
         if (_uiState.value.isChatSending) return
-        _uiState.update { it.copy(chatMessages = emptyList()) }
+        chatMessagesJob?.cancel()
+        _uiState.update { it.copy(activeThreadId = null, chatMessages = emptyList()) }
     }
 
     fun generatePracticeQuiz(subject: String) {
@@ -833,8 +1056,9 @@ class FikirdenViewModel(
             _uiState.update { it.copy(errorMessage = "Lütfen geçerli bir QR veya bağlantı kodu girin.") }
             return
         }
+        val parentName = _uiState.value.profile?.displayName.orEmpty().ifBlank { "Veli" }
         viewModelScope.launch {
-            repository.linkStudentByCode(rawCode)
+            repository.linkStudentByCode(rawCode, parentName)
                 .onSuccess { studentName ->
                     _uiState.update { it.copy(snackMessage = "$studentName başarıyla bağlandı.") }
                 }
@@ -914,13 +1138,35 @@ class FikirdenViewModel(
         }
     }
 
+    fun regenerateTeacherJoinCode() {
+        val course = _uiState.value.managedCourse ?: return
+        viewModelScope.launch {
+            repository.regenerateTeacherJoinCode(course)
+                .onSuccess { code ->
+                    _uiState.update { it.copy(snackMessage = "Yeni öğretmen katılım kodu: $code") }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Öğretmen kodu yenilenemedi.") }
+                }
+        }
+    }
+
     fun toggleTeacherInClass(classId: String, teacherId: String) {
         val course = _uiState.value.managedCourse ?: return
         val cls = _uiState.value.courseClasses.firstOrNull { it.id == classId } ?: return
         val updated = if (teacherId in cls.teacherIds) cls.teacherIds - teacherId else cls.teacherIds + teacherId
+        val managerName = _uiState.value.profile?.displayName.orEmpty().ifBlank { "Kurs Yönetimi" }
         viewModelScope.launch {
-            repository.updateClassTeachers(course.id, classId, updated, cls.studentIds)
-                .onSuccess { _uiState.update { it.copy(snackMessage = "Öğretmen ataması güncellendi.") } }
+            repository.updateClassTeachers(
+                courseId = course.id,
+                classId = classId,
+                className = cls.name,
+                previousTeacherIds = cls.teacherIds,
+                teacherIds = updated,
+                studentIds = cls.studentIds,
+                managerName = managerName
+            )
+                .onSuccess { _uiState.update { it.copy(snackMessage = "Öğretmen ataması güncellendi ve bildirim gönderildi.") } }
                 .onFailure { e -> _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Atama güncellenemedi.") } }
         }
     }
@@ -956,6 +1202,7 @@ class FikirdenViewModel(
                 examType = examType,
                 resultsCount = studentNets.size
             ).onSuccess {
+                val managerName = _uiState.value.profile?.displayName.orEmpty().ifBlank { "Kurs Yönetimi" }
                 val applied = repository.applyBulkExamToStudents(
                     cls = cls,
                     publisher = publisher,
@@ -964,12 +1211,13 @@ class FikirdenViewModel(
                     examType = examType,
                     studentNets = studentNets,
                     studentsById = studentsById,
-                    allCourseStudents = allStudents
+                    allCourseStudents = allStudents,
+                    managerName = managerName
                 ).getOrDefault(0)
                 _uiState.update {
                     it.copy(
                         snackMessage = if (applied > 0) {
-                            "Toplu deneme kaydedildi ve $applied öğrencinin ortalaması güncellendi."
+                            "Toplu deneme kaydedildi; $applied öğrenci, veli ve öğretmenlere bildirim gönderildi."
                         } else {
                             "Toplu deneme kaydedildi (${studentNets.size} öğrenci)."
                         }

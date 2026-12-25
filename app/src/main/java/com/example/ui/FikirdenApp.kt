@@ -1,6 +1,13 @@
 package com.example.ui
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -55,6 +62,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,13 +79,16 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
+import com.example.core.AppNotificationHelper
 import com.example.core.AppUpdateManager
 import com.example.core.UpdateCheckResult
 import com.example.data.AuthHelper
 import com.example.data.FikirdenRepository
 import com.example.model.UserRole
+import com.example.ui.components.NotificationsBottomSheet
 import com.example.ui.components.UpdateAvailableBanner
 import com.example.ui.components.UpdateAvailableDialog
+import com.example.ui.screens.AnimatedLogoSplashScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CourseManagerScreen
 import com.example.ui.screens.OnboardingScreen
@@ -143,51 +154,63 @@ fun FikirdenApp() {
         }
     }
 
+    var showSplash by rememberSaveable { mutableStateOf(true) }
     val user = currentUser
 
-    if (user != null) {
-        val uid = user.uid
-        key(uid) {
-            val vm: FikirdenViewModel = viewModel(
-                key = "auth_$uid",
-                factory = viewModelFactory {
-                    initializer {
-                        val app = checkNotNull(this[APPLICATION_KEY])
-                        val dbId = app.getString(R.string.firestore_database_id)
-                        val db = FirebaseFirestore.getInstance(dbId)
-                        FikirdenViewModel(
-                            repository = FikirdenRepository(db),
-                            currentUserId = uid,
-                            initialEmail = user.email.orEmpty(),
-                            initialDisplayName = user.displayName.orEmpty()
-                        )
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (user != null) {
+            val uid = user.uid
+            key(uid) {
+                val vm: FikirdenViewModel = viewModel(
+                    key = "auth_$uid",
+                    factory = viewModelFactory {
+                        initializer {
+                            val app = checkNotNull(this[APPLICATION_KEY])
+                            val dbId = app.getString(R.string.firestore_database_id)
+                            val db = FirebaseFirestore.getInstance(dbId)
+                            FikirdenViewModel(
+                                repository = FikirdenRepository(db),
+                                currentUserId = uid,
+                                initialEmail = user.email.orEmpty(),
+                                initialDisplayName = user.displayName.orEmpty()
+                            )
+                        }
                     }
-                }
-            )
-            AuthenticatedShell(
-                viewModel = vm,
-                onSignOut = {
-                    val cm = credentialManager
-                    if (cm != null) {
-                        AuthHelper.signOut(cm, scope) {
+                )
+                AuthenticatedShell(
+                    viewModel = vm,
+                    onSignOut = {
+                        val cm = credentialManager
+                        if (cm != null) {
+                            AuthHelper.signOut(cm, scope) {
+                                currentUser = null
+                            }
+                        } else {
+                            runCatching { auth?.signOut() }
                             currentUser = null
                         }
-                    } else {
-                        runCatching { auth?.signOut() }
-                        currentUser = null
                     }
+                )
+            }
+        } else {
+            AuthScreen(
+                onGoogleAuthSuccess = { currentUser = auth?.currentUser },
+                configurationWarning = if (auth == null) {
+                    "Bu APK dosyasında Firebase yapılandırması (google-services.json) eksik olduğu için Google ile giriş devre dışı. GitHub Secrets bölümüne GOOGLE_SERVICES_JSON_BASE64 ekleyip yeni APK oluşturun."
+                } else {
+                    null
                 }
             )
         }
-    } else {
-        AuthScreen(
-            onGoogleAuthSuccess = { currentUser = auth?.currentUser },
-            configurationWarning = if (auth == null) {
-                "Bu APK dosyasında Firebase yapılandırması (google-services.json) eksik olduğu için Google ile giriş devre dışı. GitHub Secrets bölümüne GOOGLE_SERVICES_JSON_BASE64 ekleyip yeni APK oluşturun."
-            } else {
-                null
-            }
-        )
+
+        AnimatedVisibility(
+            visible = showSplash,
+            exit = fadeOut(animationSpec = tween(durationMillis = 340))
+        ) {
+            AnimatedLogoSplashScreen(
+                onAnimationFinished = { showSplash = false }
+            )
+        }
     }
 }
 
@@ -204,6 +227,33 @@ private fun AuthenticatedShell(
     var updateResult by remember { mutableStateOf<UpdateCheckResult>(UpdateCheckResult.Idle) }
     var bannerDismissedForTag by remember { mutableStateOf<String?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var showNotificationsSheet by remember { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Permission result handled gracefully in AppNotificationHelper */ }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !AppNotificationHelper.hasPermission(context)
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        AppNotificationHelper.ensureChannel(context)
+    }
+
+    LaunchedEffect(state.latestIncomingNotification) {
+        val incoming = state.latestIncomingNotification
+        if (incoming != null) {
+            AppNotificationHelper.showNotification(
+                context = context,
+                idSeed = incoming.id,
+                title = incoming.title,
+                body = incoming.body
+            )
+            viewModel.consumeIncomingNotification()
+        }
+    }
 
     fun triggerUpdateCheck(repoOverride: String? = null) {
         scope.launch {
@@ -240,8 +290,16 @@ private fun AuthenticatedShell(
             initialName = state.profile?.displayName.orEmpty(),
             isLoading = state.isLoading,
             errorMessage = state.errorMessage,
-            onComplete = { name, role, grade, courseCode ->
-                viewModel.completeOnboarding(name, role, grade, courseCode)
+            onComplete = { name, role, grade, courseCode, parentCode, teacherBranch, teacherCode ->
+                viewModel.completeOnboarding(
+                    displayName = name,
+                    role = role,
+                    gradeLevel = grade,
+                    optionalCourseCode = courseCode,
+                    parentLinkCode = parentCode,
+                    teacherBranch = teacherBranch,
+                    teacherJoinCode = teacherCode
+                )
             }
         )
         return
@@ -423,21 +481,26 @@ private fun AuthenticatedShell(
                                     onJoinCourse = viewModel::joinCourse,
                                     onOpenQuestions = { selectedTab = 2 },
                                     onOpenExams = { selectedTab = 1 },
-                                    onOpenResources = { selectedTab = 3 }
+                                    onOpenResources = { selectedTab = 3 },
+                                    onOpenNotifications = { showNotificationsSheet = true }
                                 )
                                 1 -> StudentExamsScreen(
                                     state = state,
-                                    onAddExam = viewModel::addExam
+                                    onAddExam = viewModel::addExam,
+                                    onOpenNotifications = { showNotificationsSheet = true }
                                 )
                                 2 -> StudentQuestionsScreen(
                                     state = state,
                                     onSendChatMessage = { subject, text, atts ->
                                         viewModel.sendChatMessage(context, subject, text, atts)
                                     },
+                                    onOpenThread = viewModel::openChatThread,
+                                    onDeleteThread = viewModel::deleteChatThread,
                                     onClearChat = viewModel::clearChat,
                                     onGenerateQuiz = viewModel::generatePracticeQuiz,
                                     onSelectQuizAnswer = viewModel::selectQuizAnswer,
-                                    onSubmitQuiz = viewModel::submitQuiz
+                                    onSubmitQuiz = viewModel::submitQuiz,
+                                    onOpenNotifications = { showNotificationsSheet = true }
                                 )
                                 3 -> StudentResourcesScreen(
                                     state = state,
@@ -463,13 +526,15 @@ private fun AuthenticatedShell(
                                     state = state,
                                     showExamsOnly = false,
                                     onSelectChild = viewModel::selectChild,
-                                    onLinkStudentCode = viewModel::linkStudentByQrOrCode
+                                    onLinkStudentCode = viewModel::linkStudentByQrOrCode,
+                                    onOpenNotifications = { showNotificationsSheet = true }
                                 )
                                 1 -> ParentScreen(
                                     state = state,
                                     showExamsOnly = true,
                                     onSelectChild = viewModel::selectChild,
-                                    onLinkStudentCode = viewModel::linkStudentByQrOrCode
+                                    onLinkStudentCode = viewModel::linkStudentByQrOrCode,
+                                    onOpenNotifications = { showNotificationsSheet = true }
                                 )
                                 else -> ProfileScreen(
                                     state = state,
@@ -492,12 +557,16 @@ private fun AuthenticatedShell(
                                     onSelectStudent = { id ->
                                         viewModel.selectTeacherStudent(id)
                                         selectedTab = 1
-                                    }
+                                    },
+                                    onJoinCourseAsTeacher = viewModel::joinCourseAsTeacher,
+                                    onOpenNotifications = { showNotificationsSheet = true }
                                 )
                                 1 -> TeacherScreen(
                                     state = state,
                                     showAnalysisTab = true,
-                                    onSelectStudent = viewModel::selectTeacherStudent
+                                    onSelectStudent = viewModel::selectTeacherStudent,
+                                    onJoinCourseAsTeacher = viewModel::joinCourseAsTeacher,
+                                    onOpenNotifications = { showNotificationsSheet = true }
                                 )
                                 else -> ProfileScreen(
                                     state = state,
@@ -520,9 +589,11 @@ private fun AuthenticatedShell(
                                     onCreateCourse = viewModel::createCourse,
                                     onCreateClass = viewModel::createClass,
                                     onRegenerateJoinCode = viewModel::regenerateClassJoinCode,
+                                    onRegenerateTeacherCode = viewModel::regenerateTeacherJoinCode,
                                     onToggleTeacher = viewModel::toggleTeacherInClass,
                                     onRemoveStudent = viewModel::removeStudentFromClass,
-                                    onUploadBulkExam = viewModel::uploadBulkExam
+                                    onUploadBulkExam = viewModel::uploadBulkExam,
+                                    onOpenNotifications = { showNotificationsSheet = true }
                                 )
                                 else -> ProfileScreen(
                                     state = state,
@@ -551,6 +622,15 @@ private fun AuthenticatedShell(
             onDownload = handleDownloadUpdate,
             onOpenBrowser = handleOpenRelease,
             onDismiss = { showUpdateDialog = false }
+        )
+    }
+
+    if (showNotificationsSheet) {
+        NotificationsBottomSheet(
+            notifications = state.notifications,
+            onMarkRead = viewModel::markNotificationRead,
+            onMarkAllRead = viewModel::markAllNotificationsRead,
+            onDismiss = { showNotificationsSheet = false }
         )
     }
 }

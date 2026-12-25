@@ -54,9 +54,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.Curriculum
 import com.example.ui.FikirdenUiState
+import androidx.compose.material.icons.outlined.Assessment
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MetricStatCard
 import com.example.ui.components.NetTrendChart
+import com.example.ui.components.NotificationBellButton
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SemanticColors
 
 @Composable
@@ -65,7 +68,8 @@ fun StudentHomeScreen(
     onJoinCourse: (String) -> Unit,
     onOpenQuestions: () -> Unit,
     onOpenExams: () -> Unit,
-    onOpenResources: () -> Unit
+    onOpenResources: () -> Unit,
+    onOpenNotifications: () -> Unit
 ) {
     val profile = state.profile
     val gradeLevel = state.activeGradeLevel
@@ -90,99 +94,86 @@ fun StudentHomeScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(PureWhite),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Clean White Header with Navy Text & Blue Accent
+        // Yemeksepeti-clean Header with Greeting, Bell & Pill Toggle
         item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                modifier = Modifier.fillMaxWidth()
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Merhaba, ${profile?.displayName?.substringBefore(" ") ?: "Öğrenci"}",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${gradeLevel}. Sınıf · ${stage.examLabel} Hazırlık",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Merhaba, ${profile?.displayName?.substringBefore(" ") ?: "Öğrenci"}",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${gradeLevel}. Sınıf · ${stage.examLabel}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = MaterialTheme.colorScheme.primaryContainer
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.School,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = stage.examLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                            Text(
+                                text = stage.examLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
                         }
+                        NotificationBellButton(
+                            unreadCount = state.unreadNotificationCount,
+                            onClick = onOpenNotifications
+                        )
                     }
+                }
 
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.fillMaxWidth()
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            listOf("Genel Bakış", "Kursum").forEachIndexed { idx, label ->
-                                val active = selectedTab == idx
-                                Surface(
-                                    onClick = { selectedTab = idx },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (active) MaterialTheme.colorScheme.surface else Color.Transparent,
-                                    shadowElevation = if (active) 1.dp else 0.dp,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("student_home_tab_$idx")
+                        listOf("Özet", "Kurs & Sıralama").forEachIndexed { idx, label ->
+                            val active = selectedTab == idx
+                            Surface(
+                                onClick = { selectedTab = idx },
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (active) PureWhite else Color.Transparent,
+                                shadowElevation = if (active) 1.dp else 0.dp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("student_home_tab_$idx")
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(
-                                        modifier = Modifier.padding(vertical = 9.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                    }
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                    )
                                 }
                             }
                         }
@@ -192,6 +183,51 @@ fun StudentHomeScreen(
         }
 
         if (selectedTab == 0) {
+            // Compact Yemeksepeti-style Quick Actions Grid
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        QuickActionTile(
+                            label = "Denemeler",
+                            subtitle = if (lastExam != null) "${Curriculum.formatNet(lastExam.totalNet)} net" else "Ekle",
+                            icon = Icons.Outlined.Assessment,
+                            onClick = onOpenExams,
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickActionTile(
+                            label = "AI Koç",
+                            subtitle = "Soru sor",
+                            icon = Icons.Rounded.AutoAwesome,
+                            highlight = true,
+                            onClick = onOpenQuestions,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        QuickActionTile(
+                            label = "Kaynaklar",
+                            subtitle = "${state.books.size} kitap",
+                            icon = Icons.AutoMirrored.Outlined.MenuBook,
+                            onClick = onOpenResources,
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickActionTile(
+                            label = "Sıralamam",
+                            subtitle = state.rankings.firstOrNull { it.studentId == profile?.userId }?.let { "Kurs #${it.courseRank}" } ?: "Kurs",
+                            icon = Icons.Outlined.EmojiEvents,
+                            onClick = { selectedTab = 1 },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -205,7 +241,7 @@ fun StudentHomeScreen(
                         } else if (sortedExams.size >= 2) {
                             "${Curriculum.formatNet(deltaNet)} değişim"
                         } else {
-                            lastExam?.examType ?: "Henüz kayıt yok"
+                            lastExam?.examType ?: "Kayıt yok"
                         },
                         icon = Icons.AutoMirrored.Outlined.TrendingUp,
                         accentColor = if (deltaNet >= 0 && sortedExams.size >= 2) SemanticColors.successContent() else MaterialTheme.colorScheme.primary,
@@ -214,9 +250,9 @@ fun StudentHomeScreen(
                     MetricStatCard(
                         title = "Ortalama",
                         value = if (sortedExams.isNotEmpty()) Curriculum.formatNet(avgNet) else "-",
-                        subtitle = "${sortedExams.size} deneme ortalaması",
+                        subtitle = "${sortedExams.size} deneme",
                         icon = Icons.Outlined.EmojiEvents,
-                        accentColor = MaterialTheme.colorScheme.secondary,
+                        accentColor = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -749,5 +785,64 @@ fun StudentHomeScreen(
         }
 
         item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun QuickActionTile(
+    label: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    highlight: Boolean = false
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (highlight) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(
+            1.dp,
+            if (highlight) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f) else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (highlight) MaterialTheme.colorScheme.primary else PureWhite),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (highlight) PureWhite else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }

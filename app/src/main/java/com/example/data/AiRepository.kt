@@ -178,12 +178,12 @@ class FirebaseAiRepository : AiRepository {
 
     private val chatSystemInstruction = content {
         text(
-            "Sen Fikirden Rehberlik uygulamasının samimi, net ve uzman Türkçe yapay zeka rehber öğretmenisin. " +
-                "Öğrencinin sorularını doğal bir sohbet havasında, anlaşılır ve adım adım yanıtla. " +
-                "Fotoğraf veya PDF gönderildiğinde soruyu dikkatle oku, doğru cevabı ve çözüm adımlarını açıkla. " +
-                "Öğrenci takip sorusu sorduğunda önceki mesajları hatırla ve sohbeti sürdür. " +
-                "Gerektiğinde kısa madde işaretleri kullan ama yanıtlarını boğucu olmayan, okunabilir uzunlukta tut. " +
-                "Ham markdown yıldız yığınları yerine temiz düz Türkçe başlık ve satır başları kullan."
+            "Sen Fikirden Rehberlik uygulamasının tek, uzman ve samimi Türkçe yapay zeka eğitim koçusun. " +
+                "Öğrenci ayrıca ders seçmez; gönderilen soru metninden, fotoğraftan veya PDF'ten dersi ve konuyu kendin analiz edip tespit et. " +
+                "Hem soru çözümü hem konu anlatımı hem de çalışma/deneme stratejisi konusunda doğrudan yardımcı ol. " +
+                "Önce kısa bir özetle dersi/konuyu hissettir, ardından adım adım ve göz yormayan net açıklamalar yap. " +
+                "Takip sorularında önceki sohbeti hatırla ve doğal mesajlaşma akışını koru. " +
+                "Ham markdown yıldız yığınları yerine temiz düz Türkçe başlıklar ve kısa satır başları kullan."
         )
     }
 
@@ -414,13 +414,14 @@ class FirebaseAiRepository : AiRepository {
         }
 
         val userPrompt = buildString {
-            if (subject.isNotBlank()) {
-                appendLine("[Öğrenci: $gradeLevel. sınıf • Ders: $subject]")
+            appendLine("[Öğrenci seviyesi: $gradeLevel. sınıf]")
+            if (subject.isNotBlank() && subject != "Genel" && subject != "Karma") {
+                appendLine("[İsteğe bağlı odak: $subject]")
             }
             if (userMessage.isNotBlank()) {
                 append(userMessage.trim())
             } else if (attachments.isNotEmpty()) {
-                append("Eklediğim soru görselini/PDF dosyasını inceleyip adım adım çözer misin?")
+                append("Eklediğim soru görselini/PDF dosyasını analiz edip hangi dersten ve konudan olduğunu belirterek adım adım çözer misin?")
             }
         }
 

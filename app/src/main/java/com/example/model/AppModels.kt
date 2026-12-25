@@ -50,6 +50,7 @@ data class UserProfile(
     val classId: String = "",
     val courseName: String = "",
     val className: String = "",
+    val branch: String = "",
     val parentIds: List<String> = emptyList(),
     val linkedStudentIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -104,6 +105,10 @@ data class ExamSummary(
     val totalBlank: Int = 0,
     val pdfAttachedName: String = "",
     val subjectResults: List<SubjectResult> = emptyList(),
+    val classRank: Int = 0,
+    val courseRank: Int = 0,
+    val classTotal: Int = 0,
+    val courseTotal: Int = 0,
     val courseId: String = "",
     val classId: String = "",
     val managerId: String = "",
@@ -129,6 +134,7 @@ data class StudentSummary(
     val generalEvaluation: String = "",
     val courseId: String = "",
     val classId: String = "",
+    val className: String = "",
     val managerId: String = "",
     val parentIds: List<String> = emptyList(),
     val teacherIds: List<String> = emptyList(),
@@ -258,6 +264,59 @@ data class ChatMessage(
     val isStreaming: Boolean = false,
     val isError: Boolean = false,
     val timestampLabel: String = ""
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChatThread(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val preview: String = "",
+    val messageCount: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChatMessageDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val sender: String = "user",
+    val text: String = "",
+    val attachmentNames: List<String> = emptyList(),
+    val hasError: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AppNotification(
+    @DocumentId val id: String = "",
+    val recipientId: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val title: String = "",
+    val body: String = "",
+    val type: String = "GENERAL",
+    val read: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CourseTeacher(
+    @DocumentId val id: String = "",
+    val teacherId: String = "",
+    val displayName: String = "",
+    val branch: String = "",
+    val courseId: String = "",
+    val managerId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 sealed interface UiState<out T> {

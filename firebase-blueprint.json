@@ -16,6 +16,7 @@
         "classId": { "type": "string", "description": "Optional assigned class ID." },
         "courseName": { "type": "string", "description": "Optional course display name." },
         "className": { "type": "string", "description": "Optional class display name." },
+        "branch": { "type": "string", "description": "Optional teacher branch." },
         "parentIds": { "type": "array", "description": "Bounded list of linked parent UIDs (<=10)." },
         "linkedStudentIds": { "type": "array", "description": "Bounded list of linked student UIDs for parents (<=10)." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
@@ -99,6 +100,10 @@
         "courseId": { "type": "string" },
         "classId": { "type": "string" },
         "managerId": { "type": "string" },
+        "classRank": { "type": "integer" },
+        "courseRank": { "type": "integer" },
+        "classTotal": { "type": "integer" },
+        "courseTotal": { "type": "integer" },
         "parentIds": { "type": "array" },
         "teacherIds": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -209,6 +214,80 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["courseId", "classId", "managerId", "teacherIds", "publisher", "bookletName", "examDate", "examType", "resultsCount", "createdAt", "updatedAt"]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Strictly private AI chat conversation thread.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "preview": { "type": "string" },
+        "messageCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "preview", "messageCount", "createdAt", "updatedAt"]
+    },
+    "ChatMessageDoc": {
+      "title": "ChatMessageDoc",
+      "description": "Strictly private message inside a ChatThread.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sender": { "type": "string", "enum": ["user", "model"] },
+        "text": { "type": "string" },
+        "attachmentNames": { "type": "array" },
+        "hasError": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "sender", "text", "attachmentNames", "hasError", "createdAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Real-time in-app notification for student, parent, teacher, or manager.",
+      "type": "object",
+      "properties": {
+        "recipientId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "type": { "type": "string", "enum": ["EXAM", "COURSE", "PARENT_LINK", "TEACHER_ASSIGN", "GENERAL"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientId", "senderId", "senderName", "title", "body", "type", "read", "createdAt", "updatedAt"]
+    },
+    "TeacherJoinCode": {
+      "title": "TeacherJoinCode",
+      "description": "Direct-lookup teacher join code mapping to course.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string" },
+        "courseName": { "type": "string" },
+        "managerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "courseName", "managerId", "createdAt", "updatedAt"]
+    },
+    "CourseTeacher": {
+      "title": "CourseTeacher",
+      "description": "Teacher registered in a course via join code.",
+      "type": "object",
+      "properties": {
+        "teacherId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "branch": { "type": "string" },
+        "courseId": { "type": "string" },
+        "managerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["teacherId", "displayName", "branch", "courseId", "managerId", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -224,9 +303,21 @@
       "schema": { "$ref": "#/entities/PrivateQuestion" },
       "description": "Strictly private question uploads and Gemini analyses."
     },
+    "/users/{userId}/chatThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "Strictly private AI chat history threads."
+    },
+    "/users/{userId}/chatThreads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessageDoc" },
+      "description": "Strictly private messages inside an AI chat thread."
+    },
     "/users/{userId}/practiceQuizzes/{quizId}": {
       "schema": { "$ref": "#/entities/PracticeQuiz" },
       "description": "Strictly private personalized practice quizzes."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Real-time notifications scoped to recipient user."
     },
     "/examSummaries/{examId}": {
       "schema": { "$ref": "#/entities/ExamSummary" },
@@ -244,9 +335,17 @@
       "schema": { "$ref": "#/entities/JoinCode" },
       "description": "Direct-lookup course/class join code."
     },
+    "/teacherJoinCodes/{code}": {
+      "schema": { "$ref": "#/entities/TeacherJoinCode" },
+      "description": "Direct-lookup course join code for teachers."
+    },
     "/courses/{courseId}": {
       "schema": { "$ref": "#/entities/Course" },
       "description": "Managed course metadata."
+    },
+    "/courses/{courseId}/teachers/{teacherId}": {
+      "schema": { "$ref": "#/entities/CourseTeacher" },
+      "description": "Teachers linked to a course."
     },
     "/courses/{courseId}/classes/{classId}": {
       "schema": { "$ref": "#/entities/CourseClass" },
