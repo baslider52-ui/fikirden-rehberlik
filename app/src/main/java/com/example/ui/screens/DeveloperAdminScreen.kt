@@ -137,7 +137,7 @@ fun DeveloperAdminScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = state.profile?.email.orEmpty(),
+                            text = "${state.profile?.displayName.orEmpty().ifBlank { "Geliştirici" }} • ${state.profile?.email.orEmpty()}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

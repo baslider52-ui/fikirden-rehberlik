@@ -441,6 +441,7 @@ data class PlatformStats(
 
 object AdminConfig {
     const val DEVELOPER_ADMIN_EMAIL = "mehmetilkerbas@gmail.com"
+    const val DEVELOPER_ADMIN_NAME = "Geliştirici"
 
     fun isDeveloperAdmin(email: String?): Boolean =
         email?.trim()?.equals(DEVELOPER_ADMIN_EMAIL, ignoreCase = true) == true

@@ -165,6 +165,7 @@ class FikirdenViewModel(
     private var cachedCourseRankingStudents: List<StudentSummary> = emptyList()
     private var notificationsPrimed: Boolean = false
     private val seenNotificationIds = mutableSetOf<String>()
+    private var devAutoProvisioned: Boolean = false
 
     init {
         startAuthenticatedObservers()
@@ -179,27 +180,39 @@ class FikirdenViewModel(
                 .catch { error -> handleStreamFailure("Profil yüklenemedi", error) }
                 .collect { profile ->
                     if (profile == null) {
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                needsOnboarding = true,
-                                profile = null
-                            )
+                        if (AdminConfig.isDeveloperAdmin(initialEmail)) {
+                            autoProvisionDeveloperProfile()
+                        } else {
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    needsOnboarding = true,
+                                    profile = null
+                                )
+                            }
                         }
                     } else {
-                        val roleChanged = lastObservedRole != profile.parsedRole
-                        lastObservedRole = profile.parsedRole
+                        val isDev = AdminConfig.isDeveloperAdmin(profile.email) || AdminConfig.isDeveloperAdmin(initialEmail)
+                        val normalizedProfile = if (isDev && profile.displayName != AdminConfig.DEVELOPER_ADMIN_NAME) {
+                            syncDeveloperDisplayName(profile)
+                            profile.copy(displayName = AdminConfig.DEVELOPER_ADMIN_NAME)
+                        } else {
+                            profile
+                        }
+                        val roleChanged = lastObservedRole != normalizedProfile.parsedRole
+                        lastObservedRole = normalizedProfile.parsedRole
                         _uiState.update {
                             it.copy(
                                 isLoading = false,
                                 needsOnboarding = false,
-                                profile = profile
+                                isDeveloperAdmin = it.isDeveloperAdmin || isDev,
+                                profile = normalizedProfile
                             )
                         }
                         if (roleChanged) {
-                            attachRoleListeners(profile)
-                        } else if (profile.parsedRole == UserRole.STUDENT && profile.courseId != lastObservedStudentCourseId) {
-                            attachStudentCourseRankingsListener(profile.courseId)
+                            attachRoleListeners(normalizedProfile)
+                        } else if (normalizedProfile.parsedRole == UserRole.STUDENT && normalizedProfile.courseId != lastObservedStudentCourseId) {
+                            attachStudentCourseRankingsListener(normalizedProfile.courseId)
                         }
                     }
                 }
@@ -243,6 +256,60 @@ class FikirdenViewModel(
                     }
                 }
             }
+        }
+    }
+
+    private fun autoProvisionDeveloperProfile() {
+        val fallback = UserProfile(
+            userId = currentUserId,
+            displayName = AdminConfig.DEVELOPER_ADMIN_NAME,
+            email = initialEmail.trim().ifBlank { AdminConfig.DEVELOPER_ADMIN_EMAIL },
+            role = UserRole.COURSE_MANAGER.name,
+            gradeLevel = 0,
+            gradeStage = GradeStage.NONE.name
+        )
+        if (!devAutoProvisioned) {
+            devAutoProvisioned = true
+            viewModelScope.launch {
+                val res = repository.upsertUserProfile(
+                    displayName = AdminConfig.DEVELOPER_ADMIN_NAME,
+                    email = fallback.email,
+                    role = UserRole.COURSE_MANAGER,
+                    gradeLevel = 0
+                )
+                val resolved = res.getOrDefault(fallback).let { p ->
+                    if (p.displayName == AdminConfig.DEVELOPER_ADMIN_NAME) p
+                    else p.copy(displayName = AdminConfig.DEVELOPER_ADMIN_NAME)
+                }
+                val roleChanged = lastObservedRole != resolved.parsedRole
+                lastObservedRole = resolved.parsedRole
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        needsOnboarding = false,
+                        isDeveloperAdmin = true,
+                        profile = resolved
+                    )
+                }
+                if (roleChanged) {
+                    attachRoleListeners(resolved)
+                }
+                refreshAdminData()
+            }
+        }
+    }
+
+    private fun syncDeveloperDisplayName(existing: UserProfile) {
+        if (devAutoProvisioned) return
+        devAutoProvisioned = true
+        viewModelScope.launch {
+            repository.upsertUserProfile(
+                displayName = AdminConfig.DEVELOPER_ADMIN_NAME,
+                email = existing.email.ifBlank { initialEmail },
+                role = existing.parsedRole,
+                gradeLevel = existing.gradeLevel,
+                branch = existing.branch
+            )
         }
     }
 

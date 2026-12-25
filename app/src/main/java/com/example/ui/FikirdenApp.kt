@@ -257,7 +257,9 @@ private fun AuthenticatedShell(
     var bannerDismissedForTag by remember { mutableStateOf<String?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
-    var showDeveloperAdmin by remember { mutableStateOf(false) }
+    var showDeveloperAdmin by rememberSaveable(state.isDeveloperAdmin) {
+        mutableStateOf(state.isDeveloperAdmin)
+    }
     var showAiCoachOverlay by remember { mutableStateOf(false) }
     var subjectsInitialTab by remember { mutableIntStateOf(0) }
 
@@ -330,7 +332,7 @@ private fun AuthenticatedShell(
         return
     }
 
-    if (state.needsOnboarding || state.profile == null) {
+    if ((state.needsOnboarding || state.profile == null) && !state.isDeveloperAdmin) {
         OnboardingScreen(
             initialName = state.profile?.displayName.orEmpty(),
             isLoading = state.isLoading,
