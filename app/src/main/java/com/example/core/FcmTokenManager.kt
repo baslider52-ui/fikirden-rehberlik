@@ -37,6 +37,7 @@ object FcmTokenManager {
         return "${safeUid}_$hash"
     }
 
+    @Suppress("DEPRECATION")
     suspend fun syncCurrentToken(context: Context) {
         val uid = Firebase.auth.currentUser?.uid ?: return
         try {
@@ -97,6 +98,7 @@ object FcmTokenManager {
         }
     }
 
+    @Suppress("DEPRECATION")
     suspend fun unregisterCurrentToken(context: Context) {
         val uid = Firebase.auth.currentUser?.uid ?: return
         try {

@@ -58,6 +58,12 @@ class MainActivity : ComponentActivity() {
         if (shouldOpenUpdates) {
             openUpdatesSignal.intValue += 1
             intent.removeExtra(UpdateConfig.EXTRA_OPEN_UPDATES)
+            if (intent.getStringExtra("action") == "open_updates") {
+                intent.removeExtra("action")
+            }
+            if (intent.getStringExtra("type") == "APP_UPDATE") {
+                intent.removeExtra("type")
+            }
         }
     }
 }

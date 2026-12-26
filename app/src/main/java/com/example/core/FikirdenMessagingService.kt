@@ -7,16 +7,19 @@ import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 /**
  * Receives FCM push notifications (including release updates) and handles token rotation.
- * Respects the user's update notification preference and prevents duplicate alerts per version tag.
+ * Respects the user's update notification preference and prevents duplicate or stale alerts.
  */
 class FikirdenMessagingService : FirebaseMessagingService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    @Suppress("OVERRIDE_DEPRECATION")
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         val uid = Firebase.auth.currentUser?.uid ?: return
@@ -38,11 +41,17 @@ class FikirdenMessagingService : FirebaseMessagingService() {
             ?: if (isAppUpdate) UpdateConfig.UPDATE_NOTIFICATION_BODY else return
 
         if (isAppUpdate) {
-            serviceScope.launch {
-                if (!AppUpdateManager.isUpdateNotificationsEnabled(applicationContext)) return@launch
+            // Execute synchronously on FCM's background worker thread so OS won't kill the job before completion.
+            runBlocking(Dispatchers.IO) {
+                if (!AppUpdateManager.isUpdateNotificationsEnabled(applicationContext)) return@runBlocking
                 if (tag.isNotBlank()) {
+                    if (AppUpdateManager.isKnownSemver(tag) &&
+                        !AppUpdateManager.isNewerVersion(tag, AppUpdateManager.currentVersionLabel())
+                    ) {
+                        return@runBlocking
+                    }
                     val lastTag = AppUpdateManager.getLastNotifiedTag(applicationContext)
-                    if (lastTag.equals(tag, ignoreCase = true)) return@launch
+                    if (lastTag.equals(tag, ignoreCase = true)) return@runBlocking
                     AppUpdateManager.markTagNotified(applicationContext, tag)
                 }
                 AppNotificationHelper.showUpdateNotification(
@@ -64,5 +73,10 @@ class FikirdenMessagingService : FirebaseMessagingService() {
                 body = body
             )
         }
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
     }
 }

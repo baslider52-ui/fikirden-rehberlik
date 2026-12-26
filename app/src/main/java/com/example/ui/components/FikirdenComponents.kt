@@ -22,7 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.ShowChart
+import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -167,7 +167,7 @@ fun NetTrendChart(
 ) {
     if (values.isEmpty()) {
         EmptyStateCard(
-            icon = Icons.Outlined.ShowChart,
+            icon = Icons.AutoMirrored.Outlined.ShowChart,
             title = "Henüz grafik verisi yok",
             description = "İlk deneme sonucunuzu eklediğinizde net gelişim eğrisi burada görünecek.",
             modifier = modifier

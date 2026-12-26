@@ -138,6 +138,20 @@ class AppUpdateManagerTest {
             expectedHex,
             AppUpdateManager.parseSha256FileContent(checksumFile, "fikirden-rehberlik-v1.0.2.apk")
         )
+        // Multi-line file without matching filename must return null instead of wrong hash
+        assertNull(
+            AppUpdateManager.parseSha256FileContent(checksumFile, "missing-file.apk")
+        )
+        // Single-line checksum file works even without filename
+        assertEquals(
+            expectedHex,
+            AppUpdateManager.parseSha256FileContent(expectedHex, "any.apk")
+        )
+
+        assertTrue(AppUpdateManager.isKnownSemver("v1.0.5"))
+        assertTrue(AppUpdateManager.isKnownSemver("1.2.3"))
+        assertFalse(AppUpdateManager.isKnownSemver("latest"))
+        assertFalse(AppUpdateManager.isKnownSemver(""))
 
         assertTrue(AppUpdateManager.verifyBytesSha256(sample, expectedHex))
         assertFalse(AppUpdateManager.verifyBytesSha256(sample + 1, expectedHex))
@@ -166,6 +180,11 @@ class AppUpdateManagerTest {
                   "name": "fikirden-rehberlik-v1.0.5.apk.sha256",
                   "size": 100,
                   "browser_download_url": "https://github.com/org/repo/releases/download/v1.0.5/fikirden-rehberlik-v1.0.5.apk.sha256"
+                },
+                {
+                  "name": "other-tool.sha256",
+                  "size": 100,
+                  "browser_download_url": "https://github.com/org/repo/releases/download/v1.0.5/other-tool.sha256"
                 },
                 {
                   "name": "rogue.apk",

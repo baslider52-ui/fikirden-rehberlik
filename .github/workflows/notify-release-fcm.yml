@@ -12,6 +12,12 @@ on:
         required: false
         default: ""
         type: string
+  workflow_call:
+    inputs:
+      release_tag:
+        description: "Bildirim gönderilecek sürüm etiketi"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -200,7 +206,6 @@ jobs:
                       "priority": "high",
                       "notification": {
                           "channel_id": "fikirden_updates",
-                          "click_action": "FLUTTER_NOTIFICATION_CLICK",
                       },
                   },
               }

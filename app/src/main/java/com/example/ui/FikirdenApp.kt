@@ -146,6 +146,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private data class NavTabItem(
     val label: String,
@@ -227,7 +228,9 @@ fun FikirdenApp(openUpdatesSignal: Int = 0) {
                     onSignOut = {
                         NotificationSyncWorker.cancel(context)
                         scope.launch {
-                            FcmTokenManager.unregisterCurrentToken(context)
+                            withTimeoutOrNull(3_000L) {
+                                FcmTokenManager.unregisterCurrentToken(context)
+                            }
                             val cm = credentialManager
                             if (cm != null) {
                                 AuthHelper.signOut(cm, scope) {

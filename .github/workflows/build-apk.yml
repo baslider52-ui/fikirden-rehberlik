@@ -32,6 +32,9 @@ jobs:
   build-apk:
     name: Build & Test APK
     runs-on: ubuntu-latest
+    outputs:
+      version_tag: ${{ steps.app_ver.outputs.version_tag }}
+      release_outcome: ${{ steps.publish_release.outcome }}
 
     steps:
       - name: Checkout repository
@@ -601,3 +604,15 @@ jobs:
           PY
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  notify-fcm:
+    name: Send FCM Update Notification
+    needs: build-apk
+    if: |
+      github.event_name != 'pull_request' &&
+      needs.build-apk.outputs.release_outcome == 'success' &&
+      needs.build-apk.outputs.version_tag != ''
+    uses: ./.github/workflows/notify-release-fcm.yml
+    with:
+      release_tag: ${{ needs.build-apk.outputs.version_tag }}
+    secrets: inherit

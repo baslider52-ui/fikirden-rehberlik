@@ -321,6 +321,7 @@ object AppUpdateManager {
         var sha256AssetUrl: String? = null
 
         if (assets != null) {
+            val shaCandidates = mutableListOf<Pair<String, String>>()
             for (i in 0 until assets.length()) {
                 val asset = assets.optJSONObject(i) ?: continue
                 val name = asset.optString("name").trim()
@@ -339,9 +340,15 @@ object AppUpdateManager {
                     name.equals("SHA256SUMS.txt", ignoreCase = true)
                 ) {
                     if (isRepoScopedDownloadUrl(dlUrl, repo)) {
-                        sha256AssetUrl = dlUrl
+                        shaCandidates.add(name to dlUrl)
                     }
                 }
+            }
+            if (shaCandidates.isNotEmpty()) {
+                sha256AssetUrl = apkName?.let { chosen ->
+                    shaCandidates.firstOrNull { it.first.equals("$chosen.sha256", ignoreCase = true) }?.second
+                        ?: shaCandidates.firstOrNull { it.first.startsWith(chosen, ignoreCase = true) }?.second
+                } ?: shaCandidates.first().second
             }
         }
 
@@ -483,11 +490,16 @@ object AppUpdateManager {
                 return@withContext state
             }
 
-            val archiveVer = archiveInfo.versionName.orEmpty().ifBlank { release.tagName }
-            if (isNewerVersion(currentVersionLabel(), "v$archiveVer")) {
+            val archiveVerRaw = archiveInfo.versionName.orEmpty().ifBlank { release.tagName }
+            val archiveVer = if (archiveVerRaw.startsWith("v", ignoreCase = true)) {
+                archiveVerRaw
+            } else {
+                "v$archiveVerRaw"
+            }
+            if (isKnownSemver(archiveVer) && isNewerVersion(currentVersionLabel(), archiveVer)) {
                 targetFile.delete()
                 val state = ApkDownloadState.Failed(
-                    "İndirilen APK sürümü (v$archiveVer) mevcut sürümden eski. Dosya silindi."
+                    "İndirilen APK sürümü ($archiveVer) mevcut sürümden eski. Dosya silindi."
                 )
                 onState(state)
                 return@withContext state
@@ -498,7 +510,7 @@ object AppUpdateManager {
                 fileName = safeFileName,
                 sha256Hex = actualSha256,
                 fileSizeBytes = downloaded,
-                archiveVersionName = if (archiveVer.startsWith("v")) archiveVer else "v$archiveVer",
+                archiveVersionName = archiveVer,
                 checksumMatched = checksumMatched
             )
             onState(verified)
@@ -593,13 +605,23 @@ object AppUpdateManager {
                 }
             }
         }
-        val firstToken = lines.first().split(Regex("\\s+")).firstOrNull().orEmpty()
-        return firstToken.takeIf { SHA256_HEX_REGEX.matches(it) }?.lowercase()
+        // Only allow unmatched fallback when the checksum file contains a single hash entry.
+        if (lines.size == 1) {
+            val firstToken = lines.first().split(Regex("\\s+")).firstOrNull().orEmpty()
+            return firstToken.takeIf { SHA256_HEX_REGEX.matches(it) }?.lowercase()
+        }
+        return null
     }
 
     internal fun verifyBytesSha256(bytes: ByteArray, expectedSha256Hex: String): Boolean {
         val actual = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         return actual.equals(expectedSha256Hex.trim(), ignoreCase = true)
+    }
+
+    internal fun isKnownSemver(tag: String): Boolean {
+        val clean = tag.trim()
+        if (clean.isBlank()) return false
+        return runCatching { AppVersion.parse(clean) }.isSuccess || parseNumericTriple(clean) != null
     }
 
     internal fun isNewerVersion(remoteTag: String, currentTag: String): Boolean {
