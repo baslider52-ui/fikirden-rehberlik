@@ -1,0 +1,277 @@
+name: Notify Release via FCM
+run-name: "FCM Güncelleme Bildirimi (${{ github.event.release.tag_name || inputs.release_tag || 'latest' }})"
+
+on:
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Bildirim gönderilecek sürüm etiketi (boş bırakılırsa en son kararlı sürüm)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  send-fcm-notification:
+    name: Send FCM HTTP v1 Topic Notification
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Fetch release metadata and verify APK asset
+        id: release_info
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          TARGET_TAG="${EVENT_TAG:-$INPUT_TAG}"
+          if [ -z "$TARGET_TAG" ]; then
+            TARGET_TAG=$(gh release view --repo "$REPO" --json tagName --jq '.tagName')
+          fi
+
+          if [ -z "$TARGET_TAG" ]; then
+            echo "::error::Yayınlanmış bir GitHub sürümü bulunamadı."
+            exit 1
+          fi
+
+          RELEASE_JSON=$(gh release view "$TARGET_TAG" --repo "$REPO" --json tagName,name,url,isDraft,isPrerelease,assets)
+          export RELEASE_JSON
+
+          OUTPUT=$(python3 - <<'PY'
+          import json, os, sys
+
+          data = json.loads(os.environ["RELEASE_JSON"])
+          tag = data.get("tagName", "").strip()
+          name = data.get("name", tag).strip()
+          url = data.get("url", "").strip()
+          is_draft = bool(data.get("isDraft", False))
+          is_pre = bool(data.get("isPrerelease", False))
+          assets = [a.get("name", "") for a in data.get("assets", []) if isinstance(a, dict)]
+
+          has_apk = any(a.lower().endswith(".apk") for a in assets)
+          already_notified = any(a == "fcm-notified.txt" for a in assets)
+
+          print(f"tag_name={tag}")
+          print(f"release_name={name}")
+          print(f"release_url={url}")
+          print(f"is_draft={'true' if is_draft else 'false'}")
+          print(f"is_prerelease={'true' if is_pre else 'false'}")
+          print(f"has_apk={'true' if has_apk else 'false'}")
+          print(f"already_notified={'true' if already_notified else 'false'}")
+          PY
+          )
+
+          printf '%s\n' "$OUTPUT" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$OUTPUT"
+
+      - name: Validate release eligibility
+        id: eligibility
+        env:
+          TAG: ${{ steps.release_info.outputs.tag_name }}
+          IS_DRAFT: ${{ steps.release_info.outputs.is_draft }}
+          IS_PRE: ${{ steps.release_info.outputs.is_prerelease }}
+          HAS_APK: ${{ steps.release_info.outputs.has_apk }}
+          ALREADY_NOTIFIED: ${{ steps.release_info.outputs.already_notified }}
+        run: |
+          if [ "$IS_DRAFT" = "true" ] || [ "$IS_PRE" = "true" ]; then
+            echo "should_send=false" >> "$GITHUB_OUTPUT"
+            echo "skip_reason=draft_or_prerelease" >> "$GITHUB_OUTPUT"
+            echo "::notice::${TAG} taslak veya ön sürüm olduğu için FCM bildirimi atlandı."
+            exit 0
+          fi
+
+          if [ "$HAS_APK" != "true" ]; then
+            echo "should_send=false" >> "$GITHUB_OUTPUT"
+            echo "skip_reason=missing_apk" >> "$GITHUB_OUTPUT"
+            echo "::error::${TAG} sürümünde APK dosyası bulunamadı. FCM bildirimi gönderilmedi."
+            exit 1
+          fi
+
+          if [ "$ALREADY_NOTIFIED" = "true" ]; then
+            echo "should_send=false" >> "$GITHUB_OUTPUT"
+            echo "skip_reason=duplicate" >> "$GITHUB_OUTPUT"
+            echo "::notice::${TAG} sürümü için daha önce FCM bildirimi gönderilmiş (fcm-notified.txt mevcut). Tekrar gönderim engellendi."
+            exit 0
+          fi
+
+          echo "should_send=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check FIREBASE_SERVICE_ACCOUNT_JSON secret
+        id: secret_check
+        if: steps.eligibility.outputs.should_send == 'true'
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
+            echo "has_secret=false" >> "$GITHUB_OUTPUT"
+            echo "::error::FIREBASE_SERVICE_ACCOUNT_JSON secret tanımlı değil! Gerçek FCM bildirimi gönderilemedi. GitHub Repository > Settings > Secrets and variables > Actions bölümünden ekleyin."
+            exit 1
+          fi
+          echo "has_secret=true" >> "$GITHUB_OUTPUT"
+
+      - name: Install Python dependencies for FCM HTTP v1
+        if: steps.eligibility.outputs.should_send == 'true' && steps.secret_check.outputs.has_secret == 'true'
+        run: python3 -m pip install --quiet --upgrade google-auth requests
+
+      - name: Send real FCM HTTP v1 notification to app_updates topic
+        id: fcm_send
+        if: steps.eligibility.outputs.should_send == 'true' && steps.secret_check.outputs.has_secret == 'true'
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          TAG: ${{ steps.release_info.outputs.tag_name }}
+          RELEASE_URL: ${{ steps.release_info.outputs.release_url }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, re, sys
+          import requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+
+          raw = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON", "").lstrip("\ufeff").strip()
+          if not raw:
+              print("::error::FIREBASE_SERVICE_ACCOUNT_JSON boş.")
+              sys.exit(1)
+
+          if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ('"', "'"):
+              raw = raw[1:-1].strip()
+
+          if raw.startswith("{"):
+              sa_text = raw
+          else:
+              compact = re.sub(r"\s+", "", raw)
+              compact = compact.replace("-", "+").replace("_", "/")
+              pad = (-len(compact)) % 4
+              if pad:
+                  compact += "=" * pad
+              try:
+                  sa_text = base64.b64decode(compact).decode("utf-8-sig").strip()
+              except Exception:
+                  print("::error::FIREBASE_SERVICE_ACCOUNT_JSON base64 formatında çözülemedi.")
+                  sys.exit(1)
+
+          try:
+              sa_info = json.loads(sa_text)
+          except Exception:
+              print("::error::FIREBASE_SERVICE_ACCOUNT_JSON geçerli bir JSON değil.")
+              sys.exit(1)
+
+          project_id = str(sa_info.get("project_id", "")).strip()
+          client_email = str(sa_info.get("client_email", "")).strip()
+          private_key = str(sa_info.get("private_key", "")).strip()
+          if not project_id or not client_email or not private_key:
+              print("::error::Servis hesabı JSON içinde project_id, client_email veya private_key eksik.")
+              sys.exit(1)
+
+          creds = service_account.Credentials.from_service_account_info(
+              sa_info,
+              scopes=["https://www.googleapis.com/auth/firebase.messaging"],
+          )
+          creds.refresh(Request())
+          access_token = creds.token
+          if not access_token:
+              print("::error::OAuth 2.0 erişim belirteci alınamadı.")
+              sys.exit(1)
+
+          tag = os.environ["TAG"].strip()
+          release_url = os.environ.get("RELEASE_URL", "").strip()
+          endpoint = f"https://fcm.googleapis.com/v1/projects/{project_id}/messages:send"
+          payload = {
+              "message": {
+                  "topic": "app_updates",
+                  "notification": {
+                      "title": "Fikirden Rehberlik güncellendi!",
+                      "body": "Yeni bir sürüm yayınlandı. Uygulamanı güncelleyerek yeni özelliklerden ve iyileştirmelerden yararlanabilirsin.",
+                  },
+                  "data": {
+                      "type": "APP_UPDATE",
+                      "action": "open_updates",
+                      "tag": tag,
+                      "release_url": release_url,
+                      "title": "Fikirden Rehberlik güncellendi!",
+                      "body": "Yeni bir sürüm yayınlandı. Uygulamanı güncelleyerek yeni özelliklerden ve iyileştirmelerden yararlanabilirsin.",
+                  },
+                  "android": {
+                      "priority": "high",
+                      "notification": {
+                          "channel_id": "fikirden_updates",
+                          "click_action": "FLUTTER_NOTIFICATION_CLICK",
+                      },
+                  },
+              }
+          }
+
+          resp = requests.post(
+              endpoint,
+              headers={
+                  "Authorization": f"Bearer {access_token}",
+                  "Content-Type": "application/json; charset=UTF-8",
+              },
+              json=payload,
+              timeout=20,
+          )
+          if resp.status_code != 200:
+              print(f"::error::FCM HTTP v1 isteği başarısız oldu (HTTP {resp.status_code}).")
+              try:
+                  err_body = resp.json().get("error", {})
+                  print(f"FCM hata kodu: {err_body.get('status', 'UNKNOWN')} - {err_body.get('message', '')[:200]}")
+              except Exception:
+                  pass
+              sys.exit(1)
+
+          msg_name = resp.json().get("name", "")
+          print(f"FCM HTTP v1 gönderimi başarılı (proje: {project_id}, konu: app_updates, mesaj: {msg_name})")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"fcm_message_id={msg_name}\n")
+          PY
+
+      - name: Upload duplicate-guard marker asset to release
+        if: steps.fcm_send.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.release_info.outputs.tag_name }}
+          MSG_ID: ${{ steps.fcm_send.outputs.fcm_message_id }}
+        run: |
+          {
+            echo "tag=${TAG}"
+            echo "topic=app_updates"
+            echo "message_id=${MSG_ID}"
+            echo "sent_at_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > fcm-notified.txt
+          gh release upload "$TAG" fcm-notified.txt --repo "$REPO" --clobber
+          echo "fcm-notified.txt eklendi — ${TAG} sürümü tekrar bildirilmeyecek."
+
+      - name: Write FCM notification summary
+        if: always()
+        env:
+          TAG: ${{ steps.release_info.outputs.tag_name }}
+          SHOULD_SEND: ${{ steps.eligibility.outputs.should_send }}
+          SKIP_REASON: ${{ steps.eligibility.outputs.skip_reason }}
+          HAS_SECRET: ${{ steps.secret_check.outputs.has_secret }}
+          SEND_OUTCOME: ${{ steps.fcm_send.outcome }}
+          MSG_ID: ${{ steps.fcm_send.outputs.fcm_message_id }}
+        run: |
+          {
+            echo "### FCM Sürüm Bildirimi Özeti"
+            echo "- **Sürüm:** \`${TAG:-bilinmiyor}\`"
+            echo "- **Hedef Konu (Topic):** \`app_updates\`"
+            if [ "$SKIP_REASON" = "duplicate" ]; then
+              echo "- **Durum:** Atlandı (\`${TAG}\` için bildirim daha önce gönderilmiş)"
+            elif [ "$SKIP_REASON" = "draft_or_prerelease" ]; then
+              echo "- **Durum:** Atlandı (taslak veya ön sürüm)"
+            elif [ "$SKIP_REASON" = "missing_apk" ]; then
+              echo "- **Durum:** Başarısız (sürümde APK dosyası bulunamadı)"
+            elif [ "$HAS_SECRET" = "false" ]; then
+              echo "- **Durum:** Başarısız — GitHub Secret \`FIREBASE_SERVICE_ACCOUNT_JSON\` eksik"
+            elif [ "$SEND_OUTCOME" = "success" ]; then
+              echo "- **Durum:** Gerçek FCM HTTP v1 bildirimi gönderildi (\`${MSG_ID}\`)"
+            else
+              echo "- **Durum:** Başarısız (gönderim adımı: \`${SEND_OUTCOME:-çalışmadı}\`)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

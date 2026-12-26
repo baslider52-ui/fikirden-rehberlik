@@ -89,9 +89,20 @@ class FikirdenExtensionsRepository(private val db: FirebaseFirestore) {
                     "maintenanceMode" to config.maintenanceMode,
                     "maintenanceMessage" to config.maintenanceMessage.trim().take(400)
                         .ifBlank { "Uygulamamız şu anda bakım molasında. Kısa süre içinde tekrar hizmetinizdeyiz." },
+                    "emergencyShutdown" to config.emergencyShutdown,
                     "aiEnabled" to config.aiEnabled,
                     "coursePanelEnabled" to config.coursePanelEnabled,
                     "homeworkEnabled" to config.homeworkEnabled,
+                    "counselingEnabled" to config.counselingEnabled,
+                    "timetableEnabled" to config.timetableEnabled,
+                    "studySessionsEnabled" to config.studySessionsEnabled,
+                    "supportEnabled" to config.supportEnabled,
+                    "promotionIntervalMonths" to config.promotionIntervalMonths.coerceIn(1, 24),
+                    "globalAnnouncement" to config.globalAnnouncement.trim().take(400),
+                    "disabledCourseIds" to config.disabledCourseIds.take(200),
+                    "minSupportedVersion" to config.minSupportedVersion.trim().take(32),
+                    "mandatoryUpdateMessage" to config.mandatoryUpdateMessage.trim().take(300),
+                    "lastNotifiedReleaseTag" to config.lastNotifiedReleaseTag.trim().take(32),
                     "updatedBy" to requireUserEmail().take(150),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -116,17 +127,39 @@ class FikirdenExtensionsRepository(private val db: FirebaseFirestore) {
             val examsCount = runCatching { db.collection("examSummaries").get().await().size() }.getOrDefault(0)
             val homeworksCount = runCatching { db.collection("homeworks").get().await().size() }.getOrDefault(0)
             val announcementsCount = runCatching { db.collection("announcements").get().await().size() }.getOrDefault(0)
+            val openSupportCount = runCatching {
+                db.collection("supportTickets").get().await().documents.count {
+                    val st = it.getString("status").orEmpty()
+                    st != "RESOLVED" && st != "CLOSED"
+                }
+            }.getOrDefault(0)
+            val unresolvedErrorCount = runCatching {
+                db.collection("systemErrors").get().await().documents.count {
+                    it.getBoolean("resolved") != true
+                }
+            }.getOrDefault(0)
+            val pendingAppointmentCount = runCatching {
+                db.collection("appointments").get().await().documents.count {
+                    it.getString("status") == "PENDING"
+                }
+            }.getOrDefault(0)
 
             val stats = PlatformStats(
                 totalUsers = users.size,
                 studentCount = users.count { it.parsedRole == UserRole.STUDENT },
                 parentCount = users.count { it.parsedRole == UserRole.PARENT },
                 teacherCount = users.count { it.parsedRole == UserRole.TEACHER },
+                counselorCount = users.count { it.parsedRole == UserRole.COUNSELOR },
                 managerCount = users.count { it.parsedRole == UserRole.COURSE_MANAGER },
                 courseCount = coursesCount,
                 examCount = examsCount,
                 homeworkCount = homeworksCount,
-                announcementCount = announcementsCount
+                announcementCount = announcementsCount,
+                openSupportCount = openSupportCount,
+                unresolvedErrorCount = unresolvedErrorCount,
+                pendingAppointmentCount = pendingAppointmentCount,
+                graduatedStudentCount = users.count { it.graduated },
+                suspendedUserCount = users.count { it.suspended }
             )
             Result.success(stats to users)
         } catch (e: CancellationException) {
@@ -171,6 +204,10 @@ class FikirdenExtensionsRepository(private val db: FirebaseFirestore) {
             UserRole.PARENT -> db.collection("homeworks").whereArrayContains("parentIds", uid)
             UserRole.TEACHER -> db.collection("homeworks").whereEqualTo("teacherId", uid)
             UserRole.COURSE_MANAGER -> db.collection("homeworks").whereEqualTo("managerId", uid)
+            UserRole.COUNSELOR -> {
+                emit(emptyList())
+                return@flow
+            }
         }
         emitAll(
             query.snapshots()
@@ -293,6 +330,10 @@ class FikirdenExtensionsRepository(private val db: FirebaseFirestore) {
             UserRole.PARENT -> db.collection("attendance").whereArrayContains("parentIds", uid)
             UserRole.TEACHER -> db.collection("attendance").whereEqualTo("teacherId", uid)
             UserRole.COURSE_MANAGER -> db.collection("attendance").whereEqualTo("managerId", uid)
+            UserRole.COUNSELOR -> {
+                emit(emptyList())
+                return@flow
+            }
         }
         emitAll(
             query.snapshots()
@@ -377,7 +418,7 @@ class FikirdenExtensionsRepository(private val db: FirebaseFirestore) {
         val query = when (role) {
             UserRole.STUDENT -> db.collection("announcements").whereArrayContains("studentIds", uid)
             UserRole.PARENT -> db.collection("announcements").whereArrayContains("parentIds", uid)
-            UserRole.TEACHER -> db.collection("announcements").whereArrayContains("teacherIds", uid)
+            UserRole.TEACHER, UserRole.COUNSELOR -> db.collection("announcements").whereArrayContains("teacherIds", uid)
             UserRole.COURSE_MANAGER -> db.collection("announcements").whereEqualTo("managerId", uid)
         }
         emitAll(
@@ -463,7 +504,7 @@ class FikirdenExtensionsRepository(private val db: FirebaseFirestore) {
         val query = when (role) {
             UserRole.STUDENT -> db.collection("scheduledExams").whereArrayContains("studentIds", uid)
             UserRole.PARENT -> db.collection("scheduledExams").whereArrayContains("parentIds", uid)
-            UserRole.TEACHER -> db.collection("scheduledExams").whereArrayContains("teacherIds", uid)
+            UserRole.TEACHER, UserRole.COUNSELOR -> db.collection("scheduledExams").whereArrayContains("teacherIds", uid)
             UserRole.COURSE_MANAGER -> db.collection("scheduledExams").whereEqualTo("managerId", uid)
         }
         emitAll(

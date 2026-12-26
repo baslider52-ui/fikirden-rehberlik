@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiRepository
 import com.example.data.Curriculum
+import com.example.data.EcosystemRepository
 import com.example.data.FikirdenExtensionsRepository
 import com.example.data.FikirdenRepository
 import com.example.data.FirebaseAiRepository
@@ -13,27 +14,41 @@ import com.example.data.QuestionAttachment
 import com.example.model.AdminConfig
 import com.example.model.AnnouncementItem
 import com.example.model.AppNotification
+import com.example.model.AppointmentItem
+import com.example.model.AppointmentStatus
 import com.example.model.AttendanceRecord
 import com.example.model.AttendanceStatus
+import com.example.model.AuditLogEntry
 import com.example.model.BulkExam
 import com.example.model.ChatMessage
 import com.example.model.ChatThread
+import com.example.model.CounselingRecord
+import com.example.model.CounselorAvailability
 import com.example.model.Course
 import com.example.model.CourseClass
 import com.example.model.CourseTeacher
 import com.example.model.ExamSummary
 import com.example.model.GeneratedQuiz
 import com.example.model.GlobalAppConfig
+import com.example.model.GradePromotionEngine
 import com.example.model.GradeStage
 import com.example.model.HomeworkItem
 import com.example.model.PlatformStats
 import com.example.model.PrivateQuestion
+import com.example.model.PromotionCandidate
 import com.example.model.RankedStudent
 import com.example.model.ResourceBook
 import com.example.model.ScheduledExam
 import com.example.model.StudentSummary
+import com.example.model.StudySessionItem
 import com.example.model.SubjectResult
+import com.example.model.SupportMessage
+import com.example.model.SupportPriority
+import com.example.model.SupportStatus
+import com.example.model.SupportTicket
+import com.example.model.SystemErrorLog
 import com.example.model.TeacherPerson
+import com.example.model.TimetableEntry
 import com.example.model.TopicInsight
 import com.example.model.UiState
 import com.example.model.UserProfile
@@ -107,19 +122,38 @@ data class FikirdenUiState(
     val homeworks: List<HomeworkItem> = emptyList(),
     val attendanceRecords: List<AttendanceRecord> = emptyList(),
     val announcements: List<AnnouncementItem> = emptyList(),
-    val scheduledExams: List<ScheduledExam> = emptyList()
+    val scheduledExams: List<ScheduledExam> = emptyList(),
+
+    // Ecosystem: Governance, Counselor, Timetable, Etüt & Support
+    val adminCourses: List<Course> = emptyList(),
+    val auditLogs: List<AuditLogEntry> = emptyList(),
+    val systemErrors: List<SystemErrorLog> = emptyList(),
+    val promotionCandidates: List<PromotionCandidate> = emptyList(),
+    val isPromotionRunning: Boolean = false,
+    val counselorAvailabilities: List<CounselorAvailability> = emptyList(),
+    val appointments: List<AppointmentItem> = emptyList(),
+    val counselingRecords: List<CounselingRecord> = emptyList(),
+    val timetables: List<TimetableEntry> = emptyList(),
+    val studySessions: List<StudySessionItem> = emptyList(),
+    val supportTickets: List<SupportTicket> = emptyList(),
+    val activeSupportTicketId: String? = null,
+    val supportMessages: List<SupportMessage> = emptyList()
 ) {
     val activeRole: UserRole get() = profile?.parsedRole ?: UserRole.STUDENT
     val activeGradeLevel: Int get() = profile?.gradeLevel?.takeIf { it in 5..12 } ?: 12
     val activeStage: GradeStage get() = GradeStage.fromGrade(activeGradeLevel)
     val unreadNotificationCount: Int get() = notifications.count { !it.read }
+    val unreadSupportCountForAdmin: Int get() = supportTickets.count { it.unreadForAdmin }
+    val unreadSupportCountForUser: Int get() = supportTickets.count { it.unreadForUser }
     val selectedChild: StudentSummary? get() = linkedStudents.firstOrNull { it.studentId == selectedChildId } ?: linkedStudents.firstOrNull()
     val selectedTeacherStudent: StudentSummary? get() = assignedStudents.firstOrNull { it.studentId == selectedTeacherStudentId } ?: assignedStudents.firstOrNull()
+    val activeSupportTicket: SupportTicket? get() = supportTickets.firstOrNull { it.id == activeSupportTicketId }
 }
 
 class FikirdenViewModel(
     private val repository: FikirdenRepository,
     private val extensionsRepository: FikirdenExtensionsRepository? = null,
+    private val ecosystemRepository: EcosystemRepository? = null,
     private val aiRepository: AiRepository = FirebaseAiRepository(),
     private val currentUserId: String,
     private val initialEmail: String = "",
@@ -156,6 +190,16 @@ class FikirdenViewModel(
     private var attendanceJob: Job? = null
     private var announcementsJob: Job? = null
     private var scheduledExamsJob: Job? = null
+    private var auditLogsJob: Job? = null
+    private var systemErrorsJob: Job? = null
+    private var supportTicketsJob: Job? = null
+    private var supportMessagesJob: Job? = null
+    private var availabilityJob: Job? = null
+    private var appointmentsJob: Job? = null
+    private var counselingRecordsJob: Job? = null
+    private var timetableJob: Job? = null
+    private var studySessionsJob: Job? = null
+    private var studentClassJob: Job? = null
     private var lastObservedRole: UserRole? = null
     private var lastObservedCourseId: String? = null
     private var lastObservedStudentCourseId: String? = null
@@ -209,10 +253,12 @@ class FikirdenViewModel(
                                 profile = normalizedProfile
                             )
                         }
-                        if (roleChanged) {
-                            attachRoleListeners(normalizedProfile)
-                        } else if (normalizedProfile.parsedRole == UserRole.STUDENT && normalizedProfile.courseId != lastObservedStudentCourseId) {
-                            attachStudentCourseRankingsListener(normalizedProfile.courseId)
+                        if (!isDev) {
+                            if (roleChanged) {
+                                attachRoleListeners(normalizedProfile)
+                            } else if (normalizedProfile.parsedRole == UserRole.STUDENT && normalizedProfile.courseId != lastObservedStudentCourseId) {
+                                attachStudentCourseRankingsListener(normalizedProfile.courseId)
+                            }
                         }
                     }
                 }
@@ -257,6 +303,32 @@ class FikirdenViewModel(
                 }
             }
         }
+
+        val ecoRepo = ecosystemRepository
+        if (ecoRepo != null) {
+            val isDev = AdminConfig.isDeveloperAdmin(initialEmail)
+            supportTicketsJob?.cancel()
+            supportTicketsJob = viewModelScope.launch {
+                ecoRepo.observeSupportTickets(currentUserId, isDev).collect { tickets ->
+                    _uiState.update { it.copy(supportTickets = tickets) }
+                }
+            }
+            if (isDev) {
+                auditLogsJob?.cancel()
+                auditLogsJob = viewModelScope.launch {
+                    ecoRepo.observeAuditLogs().collect { logs ->
+                        _uiState.update { it.copy(auditLogs = logs) }
+                    }
+                }
+                systemErrorsJob?.cancel()
+                systemErrorsJob = viewModelScope.launch {
+                    ecoRepo.observeSystemErrors().collect { errs ->
+                        _uiState.update { it.copy(systemErrors = errs) }
+                    }
+                }
+                refreshAdminData()
+            }
+        }
     }
 
     private fun autoProvisionDeveloperProfile() {
@@ -290,9 +362,6 @@ class FikirdenViewModel(
                         isDeveloperAdmin = true,
                         profile = resolved
                     )
-                }
-                if (roleChanged) {
-                    attachRoleListeners(resolved)
                 }
                 refreshAdminData()
             }
@@ -333,6 +402,12 @@ class FikirdenViewModel(
         attendanceJob?.cancel()
         announcementsJob?.cancel()
         scheduledExamsJob?.cancel()
+        availabilityJob?.cancel()
+        appointmentsJob?.cancel()
+        counselingRecordsJob?.cancel()
+        timetableJob?.cancel()
+        studySessionsJob?.cancel()
+        studentClassJob?.cancel()
         lastObservedCourseId = null
         lastObservedStudentCourseId = null
         lastSharingSignature = null
@@ -361,6 +436,40 @@ class FikirdenViewModel(
             scheduledExamsJob = viewModelScope.launch {
                 extRepo.observeScheduledExams(currentUserId, role).collect { list ->
                     _uiState.update { it.copy(scheduledExams = list) }
+                }
+            }
+        }
+
+        val ecoRepo = ecosystemRepository
+        if (ecoRepo != null) {
+            val role = profile.parsedRole
+            appointmentsJob = viewModelScope.launch {
+                ecoRepo.observeAppointments(currentUserId, role).collect { items ->
+                    _uiState.update { it.copy(appointments = items) }
+                }
+            }
+            timetableJob = viewModelScope.launch {
+                ecoRepo.observeTimetable(currentUserId, role).collect { items ->
+                    _uiState.update { it.copy(timetables = items) }
+                }
+            }
+            studySessionsJob = viewModelScope.launch {
+                ecoRepo.observeStudySessions(currentUserId, role).collect { items ->
+                    _uiState.update { it.copy(studySessions = items) }
+                }
+            }
+            if (profile.courseId.isNotBlank() && (role == UserRole.STUDENT || role == UserRole.COUNSELOR || role == UserRole.COURSE_MANAGER)) {
+                availabilityJob = viewModelScope.launch {
+                    ecoRepo.observeAvailabilityForCourse(profile.courseId).collect { avails ->
+                        _uiState.update { it.copy(counselorAvailabilities = avails) }
+                    }
+                }
+            }
+            if (role == UserRole.STUDENT && profile.courseId.isNotBlank()) {
+                studentClassJob = viewModelScope.launch {
+                    ecoRepo.observeCourseClassesForStudent(profile.courseId, currentUserId).collect { classes ->
+                        _uiState.update { it.copy(courseClasses = classes) }
+                    }
                 }
             }
         }
@@ -481,6 +590,28 @@ class FikirdenViewModel(
                         }
                 }
             }
+            UserRole.COUNSELOR -> {
+                val eco = ecosystemRepository
+                if (eco != null) {
+                    counselingRecordsJob = viewModelScope.launch {
+                        eco.observeCounselingRecords(currentUserId).collect { recs ->
+                            _uiState.update { it.copy(counselingRecords = recs) }
+                        }
+                    }
+                    if (profile.courseId.isNotBlank()) {
+                        classesJob = viewModelScope.launch {
+                            eco.observeCounselorClasses(profile.courseId, currentUserId).collect { clsList ->
+                                _uiState.update { it.copy(courseClasses = clsList) }
+                            }
+                        }
+                        teacherJob = viewModelScope.launch {
+                            eco.observeCounselorStudents(profile.courseId).collect { students ->
+                                _uiState.update { it.copy(assignedStudents = students) }
+                            }
+                        }
+                    }
+                }
+            }
             UserRole.COURSE_MANAGER -> {
                 courseJob = viewModelScope.launch {
                     repository.observeManagedCourses(currentUserId)
@@ -492,6 +623,15 @@ class FikirdenViewModel(
                                 lastObservedCourseId = active.id
                                 launch { repository.ensureTeacherJoinCode(active) }
                                 observeCourseDetails(active.id)
+                                val eco = ecosystemRepository
+                                if (eco != null) {
+                                    availabilityJob?.cancel()
+                                    availabilityJob = viewModelScope.launch {
+                                        eco.observeAvailabilityForCourse(active.id).collect { avails ->
+                                            _uiState.update { it.copy(counselorAvailabilities = avails) }
+                                        }
+                                    }
+                                }
                             }
                         }
                 }
@@ -740,22 +880,10 @@ class FikirdenViewModel(
         }
     }
 
-    fun updateGradeLevel(gradeLevel: Int) {
-        val profile = _uiState.value.profile ?: return
-        val safeGrade = gradeLevel.coerceIn(5, 12)
-        viewModelScope.launch {
-            repository.upsertUserProfile(profile.displayName, profile.email, profile.parsedRole, safeGrade)
-                .onSuccess { updated ->
-                    if (updated.parsedRole == UserRole.STUDENT) {
-                        repository.syncStudentSummaryGrade(safeGrade)
-                    }
-                    _uiState.update {
-                        it.copy(profile = updated, snackMessage = "$safeGrade. sınıf olarak güncellendi.")
-                    }
-                }
-                .onFailure { e ->
-                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Güncellenemedi.") }
-                }
+    fun updateGradeLevel(@Suppress("UNUSED_PARAMETER") gradeLevel: Int) {
+        // Locked by policy & firestore.rules: grades advance automatically each year or via Developer Admin.
+        _uiState.update {
+            it.copy(snackMessage = "Sınıf seviyesi yıl sonunda otomatik güncellenir. Hatalı bilgi için Destek Merkezi'nden talep oluşturabilirsiniz.")
         }
     }
 
@@ -1404,11 +1532,16 @@ class FikirdenViewModel(
             _uiState.update { it.copy(isAdminLoading = true) }
             ext.loadAdminSnapshot()
                 .onSuccess { (stats, users) ->
+                    val interval = _uiState.value.globalConfig.promotionIntervalMonths
+                    val candidates = GradePromotionEngine.computeCandidates(users, interval)
+                    val courses = ecosystemRepository?.loadAllCoursesForAdmin()?.getOrDefault(emptyList()).orEmpty()
                     _uiState.update {
                         it.copy(
                             isAdminLoading = false,
                             platformStats = stats,
-                            adminUsers = users
+                            adminUsers = users,
+                            adminCourses = courses,
+                            promotionCandidates = candidates
                         )
                     }
                 }
@@ -1663,6 +1796,454 @@ class FikirdenViewModel(
         viewModelScope.launch {
             ext.deleteScheduledExam(id)
                 .onSuccess { _uiState.update { it.copy(snackMessage = "Planlı deneme kaldırıldı.") } }
+        }
+    }
+
+    // --- Ecosystem: Developer Admin Governance ---
+    fun updateUserRoleByAdmin(user: UserProfile, newRole: UserRole) {
+        val eco = ecosystemRepository ?: return
+        if (!_uiState.value.isDeveloperAdmin) return
+        viewModelScope.launch {
+            eco.updateUserRole(user, newRole)
+                .onSuccess {
+                    _uiState.update { it.copy(snackMessage = "${user.displayName} rolü güncellendi: ${newRole.label}") }
+                    refreshAdminData()
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Rol güncellenemedi.") }
+                }
+        }
+    }
+
+    fun setUserSuspendedByAdmin(user: UserProfile, suspended: Boolean, reason: String) {
+        val eco = ecosystemRepository ?: return
+        if (!_uiState.value.isDeveloperAdmin) return
+        viewModelScope.launch {
+            eco.setUserSuspended(user, suspended, reason)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(snackMessage = if (suspended) "${user.displayName} askıya alındı." else "${user.displayName} erişimi açıldı.")
+                    }
+                    refreshAdminData()
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "İşlem başarısız.") }
+                }
+        }
+    }
+
+    fun setCourseDisabledByAdmin(course: Course, disabled: Boolean) {
+        val eco = ecosystemRepository ?: return
+        if (!_uiState.value.isDeveloperAdmin) return
+        viewModelScope.launch {
+            eco.setCourseDisabled(course, disabled)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(snackMessage = if (disabled) "${course.name} devre dışı bırakıldı." else "${course.name} tekrar aktif edildi.")
+                    }
+                    refreshAdminData()
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Kurs durumu güncellenemedi.") }
+                }
+        }
+    }
+
+    fun createCourseByAdmin(name: String, managerId: String, branchName: String) {
+        val eco = ecosystemRepository ?: return
+        if (!_uiState.value.isDeveloperAdmin || name.isBlank()) return
+        viewModelScope.launch {
+            eco.createCourseByAdmin(name, managerId, branchName)
+                .onSuccess { c ->
+                    _uiState.update { it.copy(snackMessage = "${c.name} oluşturuldu (Kod: ${c.joinCode}).") }
+                    refreshAdminData()
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Kurs oluşturulamadı.") }
+                }
+        }
+    }
+
+    fun runGradePromotions() {
+        val eco = ecosystemRepository ?: return
+        if (!_uiState.value.isDeveloperAdmin) return
+        val candidates = _uiState.value.promotionCandidates
+        if (candidates.isEmpty()) {
+            _uiState.update { it.copy(snackMessage = "Bugün yükseltme zamanı gelen öğrenci bulunmuyor.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isPromotionRunning = true) }
+            eco.executeGradePromotions(candidates)
+                .onSuccess { count ->
+                    _uiState.update {
+                        it.copy(
+                            isPromotionRunning = false,
+                            snackMessage = "$count öğrenci için dönemlik sınıf yükseltme/mezuniyet işlemi tamamlandı."
+                        )
+                    }
+                    refreshAdminData()
+                }
+                .onFailure { e ->
+                    _uiState.update {
+                        it.copy(
+                            isPromotionRunning = false,
+                            errorMessage = e.localizedMessage ?: "Sınıf yükseltme çalıştırılamadı."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun resolveSystemError(errorId: String) {
+        val eco = ecosystemRepository ?: return
+        if (!_uiState.value.isDeveloperAdmin) return
+        viewModelScope.launch {
+            eco.resolveSystemError(errorId)
+                .onSuccess { _uiState.update { it.copy(snackMessage = "Hata çözüldü olarak işaretlendi.") } }
+        }
+    }
+
+    // --- Ecosystem: Course Branches, Counselor & Teacher Subject Assignment ---
+    fun addCourseBranch(branchName: String) {
+        val eco = ecosystemRepository ?: return
+        val course = _uiState.value.managedCourse ?: return
+        val clean = branchName.trim()
+        if (clean.isBlank()) return
+        val updated = (course.branches + clean).distinct()
+        viewModelScope.launch {
+            eco.updateCourseBranches(course.id, updated)
+                .onSuccess { _uiState.update { it.copy(snackMessage = "$clean şubesi eklendi.") } }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Şube eklenemedi.") } }
+        }
+    }
+
+    fun assignCounselorToClass(classId: String, counselorId: String, counselorName: String) {
+        val eco = ecosystemRepository ?: return
+        val course = _uiState.value.managedCourse ?: return
+        val managerName = _uiState.value.profile?.displayName.orEmpty().ifBlank { "Kurs Yönetimi" }
+        viewModelScope.launch {
+            eco.assignCounselorToClass(course.id, classId, counselorId, counselorName, managerName)
+                .onSuccess { _uiState.update { it.copy(snackMessage = "Rehber öğretmen atandı: $counselorName") } }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Rehber atanamadı.") } }
+        }
+    }
+
+    fun assignTeacherSubjectToClass(classId: String, teacherId: String, subject: String) {
+        val eco = ecosystemRepository ?: return
+        val course = _uiState.value.managedCourse ?: return
+        val cls = _uiState.value.courseClasses.firstOrNull { it.id == classId } ?: return
+        viewModelScope.launch {
+            eco.assignTeacherSubjectToClass(course.id, classId, teacherId, subject, cls.teacherSubjects)
+                .onSuccess { _uiState.update { it.copy(snackMessage = "Branş güncellendi: $subject") } }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Branş kaydedilemedi.") } }
+        }
+    }
+
+    // --- Ecosystem: Counselor Availability, Appointments & Private Records ---
+    fun saveCounselorAvailability(availableSlots: List<String>, closedDates: List<String>, weeklySchedule: Map<String, String>) {
+        val eco = ecosystemRepository ?: return
+        val p = _uiState.value.profile ?: return
+        viewModelScope.launch {
+            val managerId = _uiState.value.courseClasses.firstOrNull()?.managerId.orEmpty()
+            eco.saveCounselorAvailability(
+                CounselorAvailability(
+                    counselorId = currentUserId,
+                    counselorName = p.displayName.ifBlank { "Rehber Öğretmen" },
+                    courseId = p.courseId,
+                    managerId = managerId,
+                    branch = p.branch,
+                    weeklySchedule = weeklySchedule,
+                    availableSlots = availableSlots,
+                    closedDates = closedDates
+                )
+            ).onSuccess {
+                _uiState.update { it.copy(snackMessage = "Uygunluk takviminiz kaydedildi.") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Kaydedilemedi.") }
+            }
+        }
+    }
+
+    fun requestCounselingAppointment(
+        counselorId: String,
+        counselorName: String,
+        date: String,
+        timeSlot: String,
+        topic: String,
+        description: String
+    ) {
+        val eco = ecosystemRepository ?: return
+        val s = _uiState.value
+        if (!s.globalConfig.counselingEnabled && !s.isDeveloperAdmin) {
+            _uiState.update { it.copy(errorMessage = "Rehberlik randevu modülü geçici olarak durduruldu.") }
+            return
+        }
+        if (date.isBlank() || timeSlot.isBlank() || topic.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Tarih, saat ve görüşme konusunu seçin.") }
+            return
+        }
+        val p = s.profile ?: return
+        val cls = s.courseClasses.firstOrNull { it.counselorId == counselorId } ?: s.courseClasses.firstOrNull()
+        val managerId = cls?.managerId ?: ownStudentSummary?.managerId.orEmpty()
+        viewModelScope.launch {
+            eco.requestAppointment(
+                courseId = p.courseId,
+                classId = cls?.id ?: p.classId,
+                className = cls?.name ?: p.className,
+                managerId = managerId,
+                counselorId = counselorId,
+                counselorName = counselorName,
+                studentName = p.displayName.ifBlank { "Öğrenci" },
+                parentIds = (p.parentIds + ownStudentSummary?.parentIds.orEmpty()).distinct(),
+                date = date,
+                timeSlot = timeSlot,
+                topic = topic,
+                description = description
+            ).onSuccess {
+                _uiState.update { it.copy(snackMessage = "Randevu talebiniz rehber öğretmene iletildi.") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Randevu oluşturulamadı.") }
+            }
+        }
+    }
+
+    fun updateAppointmentStatus(item: AppointmentItem, newStatus: AppointmentStatus, suggestedSlot: String = "") {
+        val eco = ecosystemRepository ?: return
+        viewModelScope.launch {
+            eco.updateAppointmentStatus(item, newStatus, suggestedSlot)
+                .onSuccess { _uiState.update { it.copy(snackMessage = "Randevu durumu: ${newStatus.label}") } }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Durum güncellenemedi.") } }
+        }
+    }
+
+    fun verifyAppointmentByManager(itemId: String, verified: Boolean) {
+        val eco = ecosystemRepository ?: return
+        viewModelScope.launch {
+            eco.verifyAppointmentByManager(itemId, verified)
+                .onSuccess { _uiState.update { it.copy(snackMessage = if (verified) "Görüşme doğrulandı." else "Doğrulama kaldırıldı.") } }
+        }
+    }
+
+    fun saveCounselingRecord(
+        studentId: String,
+        studentName: String,
+        classId: String,
+        meetingDate: String,
+        privateNotes: String,
+        nextSteps: String,
+        shareableSummary: String
+    ) {
+        val eco = ecosystemRepository ?: return
+        val p = _uiState.value.profile ?: return
+        if (studentId.isBlank() || privateNotes.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Öğrenci ve görüşme notu zorunludur.") }
+            return
+        }
+        viewModelScope.launch {
+            eco.saveCounselingRecord(
+                courseId = p.courseId,
+                classId = classId,
+                counselorName = p.displayName.ifBlank { "Rehber Öğretmen" },
+                studentId = studentId,
+                studentName = studentName,
+                meetingDate = meetingDate,
+                privateNotes = privateNotes,
+                nextSteps = nextSteps,
+                shareableSummary = shareableSummary
+            ).onSuccess {
+                _uiState.update { it.copy(snackMessage = "Gizli görüşme kaydı güvenle saklandı.") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Not kaydedilemedi.") }
+            }
+        }
+    }
+
+    // --- Ecosystem: Timetable & Etüt (Study Sessions) ---
+    fun addTimetableEntry(
+        classId: String,
+        className: String,
+        teacherId: String,
+        teacherName: String,
+        subject: String,
+        room: String,
+        dayOfWeek: String,
+        startTime: String,
+        endTime: String,
+        studentIds: List<String>
+    ) {
+        val eco = ecosystemRepository ?: return
+        val s = _uiState.value
+        if (!s.globalConfig.timetableEnabled && !s.isDeveloperAdmin) {
+            _uiState.update { it.copy(errorMessage = "Ders programı modülü geçici olarak durduruldu.") }
+            return
+        }
+        val p = s.profile ?: return
+        val courseId = s.managedCourse?.id ?: p.courseId
+        val managerId = s.managedCourse?.managerId ?: s.assignedStudents.firstOrNull()?.managerId.orEmpty()
+        viewModelScope.launch {
+            eco.addTimetableEntry(
+                entry = TimetableEntry(
+                    courseId = courseId,
+                    classId = classId,
+                    className = className,
+                    managerId = managerId,
+                    teacherId = teacherId.ifBlank { currentUserId },
+                    teacherName = teacherName.ifBlank { p.displayName },
+                    subject = subject,
+                    room = room,
+                    dayOfWeek = dayOfWeek,
+                    startTime = startTime,
+                    endTime = endTime,
+                    studentIds = studentIds
+                ),
+                existingEntries = s.timetables,
+                actorName = p.displayName.ifBlank { "Kurs Yönetimi" }
+            ).onSuccess {
+                _uiState.update { it.copy(snackMessage = "Ders programına eklendi.") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Program eklenemedi.") }
+            }
+        }
+    }
+
+    fun deleteTimetableEntry(id: String) {
+        val eco = ecosystemRepository ?: return
+        viewModelScope.launch {
+            eco.deleteTimetableEntry(id).onSuccess {
+                _uiState.update { it.copy(snackMessage = "Ders programı kaydı silindi.") }
+            }
+        }
+    }
+
+    fun createStudySession(
+        classId: String,
+        className: String,
+        subject: String,
+        topic: String,
+        date: String,
+        time: String,
+        capacity: Int,
+        targets: List<StudentSummary>
+    ) {
+        val eco = ecosystemRepository ?: return
+        val s = _uiState.value
+        if (!s.globalConfig.studySessionsEnabled && !s.isDeveloperAdmin) {
+            _uiState.update { it.copy(errorMessage = "Etüt modülü geçici olarak durduruldu.") }
+            return
+        }
+        val p = s.profile ?: return
+        val courseId = s.managedCourse?.id ?: p.courseId
+        val managerId = s.managedCourse?.managerId ?: targets.firstOrNull()?.managerId.orEmpty()
+        viewModelScope.launch {
+            eco.createStudySession(
+                item = StudySessionItem(
+                    courseId = courseId,
+                    classId = classId,
+                    className = className,
+                    managerId = managerId,
+                    teacherName = p.displayName.ifBlank { "Öğretmen" },
+                    subject = subject,
+                    topic = topic,
+                    date = date,
+                    time = time,
+                    capacity = capacity
+                ),
+                targets = targets
+            ).onSuccess {
+                _uiState.update { it.copy(snackMessage = "Etüt oluşturuldu ve bildirim gönderildi.") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Etüt oluşturulamadı.") }
+            }
+        }
+    }
+
+    fun toggleStudySessionEnroll(item: StudySessionItem) {
+        val eco = ecosystemRepository ?: return
+        viewModelScope.launch {
+            eco.toggleStudySessionEnroll(item)
+                .onSuccess { joined ->
+                    _uiState.update {
+                        it.copy(snackMessage = if (joined) "Etüde katıldınız." else "Etüt kaydınız iptal edildi.")
+                    }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "İşlem başarısız.") }
+                }
+        }
+    }
+
+    fun deleteStudySession(id: String) {
+        val eco = ecosystemRepository ?: return
+        viewModelScope.launch {
+            eco.deleteStudySession(id).onSuccess {
+                _uiState.update { it.copy(snackMessage = "Etüt kaldırıldı.") }
+            }
+        }
+    }
+
+    // --- Ecosystem: In-App Support Center ---
+    fun openSupportTicket(ticketId: String?) {
+        supportMessagesJob?.cancel()
+        _uiState.update { it.copy(activeSupportTicketId = ticketId, supportMessages = emptyList()) }
+        val eco = ecosystemRepository ?: return
+        if (!ticketId.isNullOrBlank()) {
+            supportMessagesJob = viewModelScope.launch {
+                eco.observeTicketMessages(ticketId).collect { msgs ->
+                    _uiState.update { it.copy(supportMessages = msgs) }
+                }
+            }
+        }
+    }
+
+    fun createSupportTicket(category: String, title: String, description: String) {
+        val eco = ecosystemRepository ?: return
+        val s = _uiState.value
+        if (!s.globalConfig.supportEnabled && !s.isDeveloperAdmin) {
+            _uiState.update { it.copy(errorMessage = "Destek sistemi geçici olarak kapalıdır.") }
+            return
+        }
+        val p = s.profile ?: return
+        if (title.isBlank() || description.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Başlık ve açıklama alanlarını doldurun.") }
+            return
+        }
+        viewModelScope.launch {
+            eco.createSupportTicket(
+                userName = p.displayName.ifBlank { "Kullanıcı" },
+                userEmail = p.email.ifBlank { initialEmail },
+                userRole = p.parsedRole,
+                category = category,
+                title = title,
+                description = description
+            ).onSuccess { t ->
+                _uiState.update { it.copy(snackMessage = "Destek talebiniz oluşturuldu (${t.ticketCode}).") }
+                openSupportTicket(t.id)
+            }.onFailure { e ->
+                _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Talep oluşturulamadı.") }
+            }
+        }
+    }
+
+    fun sendSupportMessage(ticket: SupportTicket, text: String) {
+        val eco = ecosystemRepository ?: return
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val s = _uiState.value
+        val sender = if (s.isDeveloperAdmin) AdminConfig.DEVELOPER_ADMIN_NAME else s.profile?.displayName.orEmpty().ifBlank { "Kullanıcı" }
+        viewModelScope.launch {
+            eco.sendSupportMessage(ticket, sender, s.isDeveloperAdmin, clean)
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Mesaj gönderilemedi.") } }
+        }
+    }
+
+    fun updateSupportTicketStatus(ticket: SupportTicket, status: SupportStatus, priority: SupportPriority) {
+        val eco = ecosystemRepository ?: return
+        if (!_uiState.value.isDeveloperAdmin) return
+        viewModelScope.launch {
+            eco.updateTicketStatus(ticket, status, priority)
+                .onSuccess { _uiState.update { it.copy(snackMessage = "Talep durumu: ${status.label}") } }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "Güncellenemedi.") } }
         }
     }
 

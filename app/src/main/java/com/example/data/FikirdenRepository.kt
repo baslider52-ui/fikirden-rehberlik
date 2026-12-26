@@ -94,17 +94,22 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
             if (existing.exists()) {
                 val updates = mutableMapOf<String, Any>(
                     "displayName" to safeName,
-                    "role" to role.name,
-                    "gradeLevel" to safeGrade,
-                    "gradeStage" to stage.name,
+                    "lastActiveAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                if (safeBranch.isNotBlank() || role == UserRole.TEACHER) {
+                if (safeBranch.isNotBlank() || role == UserRole.TEACHER || role == UserRole.COUNSELOR) {
                     updates["branch"] = safeBranch
                 }
                 docRef.update(updates).await()
             } else {
                 val linkCode = if (role == UserRole.STUDENT) Curriculum.generateCode("FR") else ""
+                val today = com.example.model.GradePromotionEngine.todayDate()
+                val nextPromo = if (role == UserRole.STUDENT) {
+                    com.example.model.GradePromotionEngine.computeNextPromotionDate(today, 12)
+                } else ""
+                val history = if (role == UserRole.STUDENT) {
+                    listOf("Başlangıç: $safeGrade. Sınıf ($today)")
+                } else emptyList()
                 val payload = mapOf(
                     "userId" to uid,
                     "displayName" to safeName,
@@ -116,6 +121,16 @@ class FikirdenRepository(private val db: FirebaseFirestore) {
                     "branch" to safeBranch,
                     "parentIds" to emptyList<String>(),
                     "linkedStudentIds" to emptyList<String>(),
+                    "suspended" to false,
+                    "suspensionReason" to "",
+                    "initialGradeLevel" to safeGrade,
+                    "gradeStartDate" to if (role == UserRole.STUDENT) today else "",
+                    "lastPromotedAt" to "",
+                    "nextPromotionDate" to nextPromo,
+                    "lastPromotionPeriod" to "",
+                    "graduated" to false,
+                    "gradeHistory" to history,
+                    "lastActiveAt" to FieldValue.serverTimestamp(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )

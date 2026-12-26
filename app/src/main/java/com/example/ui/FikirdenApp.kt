@@ -97,21 +97,32 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
+import com.example.core.ApkDownloadState
 import com.example.core.AppNotificationHelper
 import com.example.core.AppUpdateManager
 import com.example.core.ExamReminderScheduler
+import com.example.core.FcmTokenManager
+import com.example.core.GitHubReleaseInfo
+import com.example.core.NotificationSyncWorker
 import com.example.core.UpdateCheckResult
+import com.example.core.UpdateCheckWorker
+import com.example.core.UpdateSeverity
 import com.example.data.AuthHelper
+import com.example.data.EcosystemRepository
 import com.example.data.FikirdenExtensionsRepository
 import com.example.data.FikirdenRepository
+import com.example.model.AppointmentStatus
 import com.example.model.UserRole
 import com.example.ui.components.NotificationsBottomSheet
 import com.example.ui.components.UpdateAvailableBanner
 import com.example.ui.components.UpdateAvailableDialog
 import com.example.ui.screens.AnimatedLogoSplashScreen
+import com.example.ui.screens.AppUpdateScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.CounselorScreen
 import com.example.ui.screens.CourseManagerScreen
 import com.example.ui.screens.DeveloperAdminScreen
+import com.example.ui.screens.GlobalAnnouncementBanner
 import com.example.ui.screens.MaintenanceScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ParentScreen
@@ -121,7 +132,10 @@ import com.example.ui.screens.StudentExamsScreen
 import com.example.ui.screens.StudentQuestionsScreen
 import com.example.ui.screens.StudentResourcesScreen
 import com.example.ui.screens.StudentSubjectsScreen
+import com.example.ui.screens.SupportCenterScreen
+import com.example.ui.screens.SuspendedAccountScreen
 import com.example.ui.screens.TeacherScreen
+import com.example.ui.theme.IceBlue
 import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RoyalBlue
@@ -142,7 +156,7 @@ private data class NavTabItem(
 )
 
 @Composable
-fun FikirdenApp() {
+fun FikirdenApp(openUpdatesSignal: Int = 0) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val auth = remember(context) {
@@ -199,6 +213,7 @@ fun FikirdenApp() {
                             FikirdenViewModel(
                                 repository = FikirdenRepository(db),
                                 extensionsRepository = FikirdenExtensionsRepository(db),
+                                ecosystemRepository = EcosystemRepository(db),
                                 currentUserId = uid,
                                 initialEmail = user.email.orEmpty(),
                                 initialDisplayName = user.displayName.orEmpty()
@@ -208,15 +223,20 @@ fun FikirdenApp() {
                 )
                 AuthenticatedShell(
                     viewModel = vm,
+                    openUpdatesSignal = openUpdatesSignal,
                     onSignOut = {
-                        val cm = credentialManager
-                        if (cm != null) {
-                            AuthHelper.signOut(cm, scope) {
+                        NotificationSyncWorker.cancel(context)
+                        scope.launch {
+                            FcmTokenManager.unregisterCurrentToken(context)
+                            val cm = credentialManager
+                            if (cm != null) {
+                                AuthHelper.signOut(cm, scope) {
+                                    currentUser = null
+                                }
+                            } else {
+                                runCatching { auth?.signOut() }
                                 currentUser = null
                             }
-                        } else {
-                            runCatching { auth?.signOut() }
-                            currentUser = null
                         }
                     }
                 )
@@ -246,6 +266,7 @@ fun FikirdenApp() {
 @Composable
 private fun AuthenticatedShell(
     viewModel: FikirdenViewModel,
+    openUpdatesSignal: Int,
     onSignOut: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -254,13 +275,14 @@ private fun AuthenticatedShell(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var updateResult by remember { mutableStateOf<UpdateCheckResult>(UpdateCheckResult.Idle) }
+    var downloadState by remember { mutableStateOf<ApkDownloadState>(ApkDownloadState.Idle) }
     var bannerDismissedForTag by remember { mutableStateOf<String?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var showUpdatesOverlay by remember { mutableStateOf(false) }
+    var lastHandledUpdatesSignal by rememberSaveable { mutableIntStateOf(0) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
-    var showDeveloperAdmin by rememberSaveable(state.isDeveloperAdmin) {
-        mutableStateOf(state.isDeveloperAdmin)
-    }
     var showAiCoachOverlay by remember { mutableStateOf(false) }
+    var showSupportOverlay by remember { mutableStateOf(false) }
     var subjectsInitialTab by remember { mutableIntStateOf(0) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -274,37 +296,72 @@ private fun AuthenticatedShell(
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         AppNotificationHelper.ensureChannel(context)
+        NotificationSyncWorker.schedule(context)
+        UpdateCheckWorker.schedule(context)
+        FcmTokenManager.syncCurrentToken(context)
     }
 
-    LaunchedEffect(state.scheduledExams) {
-        ExamReminderScheduler.syncReminders(context, state.scheduledExams)
-    }
+    LaunchedEffect(state.notifications, state.latestIncomingNotification) {
+        val activeUid = Firebase.auth.currentUser?.uid.orEmpty()
+        if (activeUid.isBlank()) return@LaunchedEffect
 
-    LaunchedEffect(state.latestIncomingNotification) {
         val incoming = state.latestIncomingNotification
+        val seen = AppNotificationHelper.getSeenIds(context, activeUid)
         if (incoming != null) {
-            AppNotificationHelper.showNotification(
-                context = context,
-                idSeed = incoming.id,
-                title = incoming.title,
-                body = incoming.body
-            )
+            if (incoming.id !in seen) {
+                AppNotificationHelper.showNotification(
+                    context = context,
+                    idSeed = incoming.id,
+                    title = incoming.title,
+                    body = incoming.body
+                )
+            }
             viewModel.consumeIncomingNotification()
+        }
+
+        if (state.notifications.isNotEmpty()) {
+            AppNotificationHelper.markSeen(
+                context = context,
+                userId = activeUid,
+                ids = state.notifications.map { it.id },
+                markPrimed = true
+            )
+        }
+    }
+
+    LaunchedEffect(state.scheduledExams, state.isDeveloperAdmin) {
+        if (!state.isDeveloperAdmin) {
+            ExamReminderScheduler.syncReminders(context, state.scheduledExams)
         }
     }
 
     fun triggerUpdateCheck(repoOverride: String? = null) {
         scope.launch {
             updateResult = UpdateCheckResult.Checking
-            val result = AppUpdateManager.checkForUpdate(context, repoOverride)
+            val result = AppUpdateManager.checkForUpdate(
+                context = context,
+                repoOverride = repoOverride,
+                minSupportedVersion = state.globalConfig.minSupportedVersion,
+                mandatoryMessage = state.globalConfig.mandatoryUpdateMessage
+            )
             updateResult = result
         }
     }
 
     LaunchedEffect(Unit) {
         val configuredRepo = AppUpdateManager.getConfiguredRepo(context)
-        if (configuredRepo.isNotBlank()) {
+        if (configuredRepo.isNotBlank() && !AppUpdateManager.shouldSkipAutoCheck(context)) {
             triggerUpdateCheck(configuredRepo)
+        }
+    }
+
+    LaunchedEffect(openUpdatesSignal) {
+        if (openUpdatesSignal > 0 && openUpdatesSignal != lastHandledUpdatesSignal) {
+            lastHandledUpdatesSignal = openUpdatesSignal
+            showUpdatesOverlay = true
+            if (updateResult !is UpdateCheckResult.Checking) {
+                triggerUpdateCheck()
+            }
         }
     }
 
@@ -332,6 +389,15 @@ private fun AuthenticatedShell(
         return
     }
 
+    // Suspended account gate for non-admin accounts
+    if (state.profile?.suspended == true && !state.isDeveloperAdmin) {
+        SuspendedAccountScreen(
+            reason = state.profile?.suspensionReason.orEmpty(),
+            onSignOut = onSignOut
+        )
+        return
+    }
+
     if ((state.needsOnboarding || state.profile == null) && !state.isDeveloperAdmin) {
         OnboardingScreen(
             initialName = state.profile?.displayName.orEmpty(),
@@ -352,14 +418,108 @@ private fun AuthenticatedShell(
         return
     }
 
-    if (showDeveloperAdmin && state.isDeveloperAdmin) {
-        DeveloperAdminScreen(
-            state = state,
-            onBack = { showDeveloperAdmin = false },
-            onRefresh = viewModel::refreshAdminData,
-            onSaveConfig = viewModel::updateGlobalConfig,
-            onBroadcast = viewModel::sendAdminBroadcast
-        )
+    val availableUpdate = updateResult as? UpdateCheckResult.UpdateAvailable
+    val handleDownloadAndVerify: (GitHubReleaseInfo, String) -> Unit = { release, repo ->
+        scope.launch {
+            downloadState = ApkDownloadState.Downloading(0f, 0L, release.apkSizeBytes)
+            val result = AppUpdateManager.downloadAndVerifyApk(
+                context = context,
+                release = release,
+                expectedRepo = repo,
+                onState = { st -> downloadState = st }
+            )
+            if (result is ApkDownloadState.Failed) {
+                snackbarHostState.showSnackbar(result.message)
+            }
+        }
+    }
+    val handleOpenReleaseUrl: (String, String) -> Unit = { url, repo ->
+        val res = AppUpdateManager.openInBrowser(context, url, repo)
+        res.onFailure { err ->
+            scope.launch {
+                snackbarHostState.showSnackbar(err.localizedMessage ?: "Tarayıcı açılamadı.")
+            }
+        }
+    }
+
+    if (showUpdatesOverlay) {
+        Scaffold(
+            containerColor = IceBlue,
+            contentWindowInsets = WindowInsets.systemBars,
+            snackbarHost = { SnackbarHost(snackbarHostState) }
+        ) { pad ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(pad)
+            ) {
+                AppUpdateScreen(
+                    updateResult = updateResult,
+                    downloadState = downloadState,
+                    canEditRepo = state.isDeveloperAdmin,
+                    onCheckUpdate = { repo -> triggerUpdateCheck(repo) },
+                    onDownloadAndVerify = handleDownloadAndVerify,
+                    onOpenReleasePage = handleOpenReleaseUrl,
+                    onBack = { showUpdatesOverlay = false }
+                )
+            }
+        }
+        return
+    }
+
+    // Exclusive developer-only experience: no student, parent, teacher, or course manager features
+    if (state.isDeveloperAdmin) {
+        Scaffold(
+            containerColor = IceBlue,
+            contentWindowInsets = WindowInsets.systemBars,
+            snackbarHost = { SnackbarHost(snackbarHostState) }
+        ) { pad ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(pad)
+            ) {
+                if (availableUpdate != null &&
+                    (availableUpdate.severity == UpdateSeverity.CRITICAL || bannerDismissedForTag != availableUpdate.release.tagName)
+                ) {
+                    UpdateAvailableBanner(
+                        release = availableUpdate.release,
+                        currentVersion = availableUpdate.currentVersion,
+                        severity = availableUpdate.severity,
+                        onOpenDetails = { showUpdatesOverlay = true },
+                        onDismiss = { bannerDismissedForTag = availableUpdate.release.tagName }
+                    )
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    DeveloperAdminScreen(
+                        state = state,
+                        onBack = null,
+                        onRefresh = viewModel::refreshAdminData,
+                        onSaveConfig = viewModel::updateGlobalConfig,
+                        onBroadcast = viewModel::sendAdminBroadcast,
+                        onUpdateUserRole = viewModel::updateUserRoleByAdmin,
+                        onSetUserSuspended = viewModel::setUserSuspendedByAdmin,
+                        onCreateCourse = viewModel::createCourseByAdmin,
+                        onSetCourseDisabled = viewModel::setCourseDisabledByAdmin,
+                        onRunGradePromotions = viewModel::runGradePromotions,
+                        onResolveError = viewModel::resolveSystemError,
+                        onOpenSupportTicket = viewModel::openSupportTicket,
+                        onSendSupportMessage = viewModel::sendSupportMessage,
+                        onUpdateSupportStatus = viewModel::updateSupportTicketStatus,
+                        onSignOut = onSignOut,
+                        onOpenNotifications = { showNotificationsSheet = true }
+                    )
+                }
+            }
+        }
+        if (showNotificationsSheet) {
+            NotificationsBottomSheet(
+                notifications = state.notifications,
+                onMarkRead = viewModel::markNotificationRead,
+                onMarkAllRead = viewModel::markAllNotificationsRead,
+                onDismiss = { showNotificationsSheet = false }
+            )
+        }
         return
     }
 
@@ -402,6 +562,28 @@ private fun AuthenticatedShell(
         return
     }
 
+    if (showSupportOverlay) {
+        Scaffold(
+            containerColor = IceBlue,
+            contentWindowInsets = WindowInsets.systemBars,
+            snackbarHost = { SnackbarHost(snackbarHostState) }
+        ) { pad ->
+            Box(modifier = Modifier.fillMaxSize().padding(pad)) {
+                SupportCenterScreen(
+                    state = state,
+                    onOpenTicket = viewModel::openSupportTicket,
+                    onCreateTicket = viewModel::createSupportTicket,
+                    onSendMessage = viewModel::sendSupportMessage,
+                    onBack = {
+                        viewModel.openSupportTicket(null)
+                        showSupportOverlay = false
+                    }
+                )
+            }
+        }
+        return
+    }
+
     val role = state.activeRole
     val defaultTab = if (role == UserRole.STUDENT) 2 else 0
     var selectedTab by remember(role) { mutableIntStateOf(defaultTab) }
@@ -429,6 +611,13 @@ private fun AuthenticatedShell(
                 NavTabItem("Analiz", Icons.Outlined.Analytics, Icons.Filled.Analytics, "nav_teacher_analysis"),
                 NavTabItem("Profil", Icons.Outlined.Person, Icons.Filled.Person, "nav_profile")
             )
+            UserRole.COUNSELOR -> listOf(
+                NavTabItem("Öğrenciler", Icons.Outlined.Groups, Icons.Filled.Groups, "nav_counselor_students"),
+                NavTabItem("Program", Icons.Outlined.Dashboard, Icons.Filled.Dashboard, "nav_counselor_schedule"),
+                NavTabItem("Randevu", Icons.Outlined.Class, Icons.Filled.Class, "nav_counselor_appointments"),
+                NavTabItem("Notlar", Icons.Outlined.Assessment, Icons.Filled.Assessment, "nav_counselor_notes"),
+                NavTabItem("Profil", Icons.Outlined.Person, Icons.Filled.Person, "nav_profile")
+            )
             UserRole.COURSE_MANAGER -> listOf(
                 NavTabItem("Genel", Icons.Outlined.Dashboard, Icons.Filled.Dashboard, "nav_manager_home"),
                 NavTabItem("Sınıflar", Icons.Outlined.Class, Icons.Filled.Class, "nav_manager_classes"),
@@ -438,25 +627,9 @@ private fun AuthenticatedShell(
         }
     }
 
-    val availableUpdate = updateResult as? UpdateCheckResult.UpdateAvailable
-    val handleDownloadUpdate: () -> Unit = {
-        availableUpdate?.let { info ->
-            val res = AppUpdateManager.startDownload(context, info.release)
-            scope.launch {
-                val msg = res.getOrElse { "İndirme başlatılamadı: ${it.localizedMessage ?: "Hata"}" }
-                snackbarHostState.showSnackbar(msg)
-            }
-            showUpdateDialog = false
-        }
-    }
     val handleOpenRelease: () -> Unit = {
         availableUpdate?.let { info ->
-            val res = AppUpdateManager.openInBrowser(context, info.release.htmlUrl)
-            res.onFailure { err ->
-                scope.launch {
-                    snackbarHostState.showSnackbar(err.localizedMessage ?: "Tarayıcı açılamadı.")
-                }
-            }
+            handleOpenReleaseUrl(info.release.htmlUrl, "")
         }
     }
 
@@ -568,32 +741,21 @@ private fun AuthenticatedShell(
                         .weight(1f)
                         .fillMaxSize()
                 ) {
-                    // Subtle reminder banner when developer admin is inspecting during Maintenance Mode
-                    if (state.globalConfig.maintenanceMode && state.isDeveloperAdmin) {
-                        Surface(
-                            color = SemanticColors.warningContainer(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showDeveloperAdmin = true }
-                        ) {
-                            Text(
-                                text = "Bakım Molası aktif — sadece geliştirici hesabı erişebilir (Yönetmek için dokunun)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = SemanticColors.onWarningContainer(),
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                            )
-                        }
-                    }
-
-                    if (availableUpdate != null && bannerDismissedForTag != availableUpdate.release.tagName) {
+                    if (availableUpdate != null &&
+                        (availableUpdate.severity == UpdateSeverity.CRITICAL || bannerDismissedForTag != availableUpdate.release.tagName)
+                    ) {
                         UpdateAvailableBanner(
                             release = availableUpdate.release,
                             currentVersion = availableUpdate.currentVersion,
-                            onOpenDetails = { showUpdateDialog = true },
+                            severity = availableUpdate.severity,
+                            onOpenDetails = { showUpdatesOverlay = true },
                             onDismiss = { bannerDismissedForTag = availableUpdate.release.tagName }
                         )
                     }
+                    GlobalAnnouncementBanner(
+                        text = state.globalConfig.globalAnnouncement,
+                        isEmergency = state.globalConfig.emergencyShutdown
+                    )
 
                     Box(
                         modifier = Modifier
@@ -608,7 +770,10 @@ private fun AuthenticatedShell(
                                     onToggleHomework = viewModel::toggleHomeworkCompleted,
                                     onOpenAiCoach = { showAiCoachOverlay = true },
                                     onOpenResources = { selectedTab = 1 },
-                                    onOpenNotifications = { showNotificationsSheet = true }
+                                    onOpenNotifications = { showNotificationsSheet = true },
+                                    onRequestAppointment = viewModel::requestCounselingAppointment,
+                                    onCancelAppointment = { ap -> viewModel.updateAppointmentStatus(ap, AppointmentStatus.CANCELLED) },
+                                    onToggleStudySessionEnroll = viewModel::toggleStudySessionEnroll
                                 )
                                 1 -> StudentResourcesScreen(
                                     state = state,
@@ -646,10 +811,8 @@ private fun AuthenticatedShell(
                                     onRegenerateLinkCode = viewModel::regenerateLinkCode,
                                     onSignOut = onSignOut,
                                     updateResult = updateResult,
-                                    onCheckUpdate = { repo -> triggerUpdateCheck(repo) },
-                                    onDownloadUpdate = handleDownloadUpdate,
-                                    onOpenRelease = handleOpenRelease,
-                                    onOpenDeveloperAdmin = if (state.isDeveloperAdmin) ({ showDeveloperAdmin = true }) else null
+                                    onOpenUpdates = { showUpdatesOverlay = true },
+                                    onOpenSupport = { showSupportOverlay = true }
                                 )
                             }
 
@@ -676,10 +839,8 @@ private fun AuthenticatedShell(
                                     onRegenerateLinkCode = viewModel::regenerateLinkCode,
                                     onSignOut = onSignOut,
                                     updateResult = updateResult,
-                                    onCheckUpdate = { repo -> triggerUpdateCheck(repo) },
-                                    onDownloadUpdate = handleDownloadUpdate,
-                                    onOpenRelease = handleOpenRelease,
-                                    onOpenDeveloperAdmin = if (state.isDeveloperAdmin) ({ showDeveloperAdmin = true }) else null
+                                    onOpenUpdates = { showUpdatesOverlay = true },
+                                    onOpenSupport = { showSupportOverlay = true }
                                 )
                             }
 
@@ -699,7 +860,9 @@ private fun AuthenticatedShell(
                                     onPublishAnnouncement = viewModel::publishAnnouncement,
                                     onDeleteAnnouncement = viewModel::deleteAnnouncement,
                                     onScheduleExam = viewModel::scheduleMockExam,
-                                    onDeleteScheduledExam = viewModel::deleteScheduledExam
+                                    onDeleteScheduledExam = viewModel::deleteScheduledExam,
+                                    onCreateStudySession = viewModel::createStudySession,
+                                    onDeleteStudySession = viewModel::deleteStudySession
                                 )
                                 1 -> TeacherScreen(
                                     state = state,
@@ -713,7 +876,9 @@ private fun AuthenticatedShell(
                                     onPublishAnnouncement = viewModel::publishAnnouncement,
                                     onDeleteAnnouncement = viewModel::deleteAnnouncement,
                                     onScheduleExam = viewModel::scheduleMockExam,
-                                    onDeleteScheduledExam = viewModel::deleteScheduledExam
+                                    onDeleteScheduledExam = viewModel::deleteScheduledExam,
+                                    onCreateStudySession = viewModel::createStudySession,
+                                    onDeleteStudySession = viewModel::deleteStudySession
                                 )
                                 else -> ProfileScreen(
                                     state = state,
@@ -723,10 +888,31 @@ private fun AuthenticatedShell(
                                     onRegenerateLinkCode = viewModel::regenerateLinkCode,
                                     onSignOut = onSignOut,
                                     updateResult = updateResult,
-                                    onCheckUpdate = { repo -> triggerUpdateCheck(repo) },
-                                    onDownloadUpdate = handleDownloadUpdate,
-                                    onOpenRelease = handleOpenRelease,
-                                    onOpenDeveloperAdmin = if (state.isDeveloperAdmin) ({ showDeveloperAdmin = true }) else null
+                                    onOpenUpdates = { showUpdatesOverlay = true },
+                                    onOpenSupport = { showSupportOverlay = true }
+                                )
+                            }
+
+                            UserRole.COUNSELOR -> when (selectedTab) {
+                                0, 1, 2, 3 -> CounselorScreen(
+                                    state = state,
+                                    tabIndex = selectedTab,
+                                    onJoinCourseAsTeacher = viewModel::joinCourseAsTeacher,
+                                    onSaveAvailability = viewModel::saveCounselorAvailability,
+                                    onUpdateAppointmentStatus = viewModel::updateAppointmentStatus,
+                                    onSaveCounselingRecord = viewModel::saveCounselingRecord,
+                                    onOpenNotifications = { showNotificationsSheet = true }
+                                )
+                                else -> ProfileScreen(
+                                    state = state,
+                                    onUpdateGrade = viewModel::updateGradeLevel,
+                                    onJoinCourse = viewModel::joinCourse,
+                                    onLeaveCourse = viewModel::leaveCourse,
+                                    onRegenerateLinkCode = viewModel::regenerateLinkCode,
+                                    onSignOut = onSignOut,
+                                    updateResult = updateResult,
+                                    onOpenUpdates = { showUpdatesOverlay = true },
+                                    onOpenSupport = { showSupportOverlay = true }
                                 )
                             }
 
@@ -745,7 +931,14 @@ private fun AuthenticatedShell(
                                     onPublishAnnouncement = viewModel::publishAnnouncement,
                                     onDeleteAnnouncement = viewModel::deleteAnnouncement,
                                     onScheduleExam = viewModel::scheduleMockExam,
-                                    onDeleteScheduledExam = viewModel::deleteScheduledExam
+                                    onDeleteScheduledExam = viewModel::deleteScheduledExam,
+                                    onAddBranch = viewModel::addCourseBranch,
+                                    onAssignCounselor = viewModel::assignCounselorToClass,
+                                    onVerifyAppointment = viewModel::verifyAppointmentByManager,
+                                    onAddTimetableEntry = viewModel::addTimetableEntry,
+                                    onDeleteTimetableEntry = viewModel::deleteTimetableEntry,
+                                    onCreateStudySession = viewModel::createStudySession,
+                                    onDeleteStudySession = viewModel::deleteStudySession
                                 )
                                 else -> ProfileScreen(
                                     state = state,
@@ -755,10 +948,8 @@ private fun AuthenticatedShell(
                                     onRegenerateLinkCode = viewModel::regenerateLinkCode,
                                     onSignOut = onSignOut,
                                     updateResult = updateResult,
-                                    onCheckUpdate = { repo -> triggerUpdateCheck(repo) },
-                                    onDownloadUpdate = handleDownloadUpdate,
-                                    onOpenRelease = handleOpenRelease,
-                                    onOpenDeveloperAdmin = if (state.isDeveloperAdmin) ({ showDeveloperAdmin = true }) else null
+                                    onOpenUpdates = { showUpdatesOverlay = true },
+                                    onOpenSupport = { showSupportOverlay = true }
                                 )
                             }
                         }
@@ -772,7 +963,12 @@ private fun AuthenticatedShell(
         UpdateAvailableDialog(
             release = availableUpdate.release,
             currentVersion = availableUpdate.currentVersion,
-            onDownload = handleDownloadUpdate,
+            severity = availableUpdate.severity,
+            mandatoryMessage = availableUpdate.mandatoryMessage,
+            onOpenUpdates = {
+                showUpdateDialog = false
+                showUpdatesOverlay = true
+            },
             onOpenBrowser = handleOpenRelease,
             onDismiss = { showUpdateDialog = false }
         )

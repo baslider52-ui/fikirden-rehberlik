@@ -56,11 +56,23 @@ service cloud.firestore {
     }
 
     // --- Entity Validators (Anti-Update-Gap) ---
+    function isOptBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    function isOptList(data, key, maxLen) {
+      return !(key in data) || (data[key] is list && data[key].size() <= maxLen);
+    }
+
+    function isOptMap(data, key, maxLen) {
+      return !(key in data) || (data[key] is map && data[key].size() <= maxLen);
+    }
+
     function isValidUserProfile(data) {
       return isStr(data.userId, 1, 128) &&
              isStr(data.displayName, 1, 100) &&
              isStr(data.email, 0, 150) &&
-             data.role in ['STUDENT', 'PARENT', 'TEACHER', 'COURSE_MANAGER'] &&
+             data.role in ['STUDENT', 'PARENT', 'TEACHER', 'COUNSELOR', 'COURSE_MANAGER'] &&
              data.gradeLevel is int && data.gradeLevel >= 0 && data.gradeLevel <= 12 &&
              data.gradeStage in ['MIDDLE_SCHOOL', 'HIGH_SCHOOL', 'NONE'] &&
              isStr(data.linkCode, 0, 24) &&
@@ -69,6 +81,16 @@ service cloud.firestore {
              isOptStr(data, 'courseName', 120) &&
              isOptStr(data, 'className', 120) &&
              isOptStr(data, 'branch', 80) &&
+             isOptStr(data, 'branchName', 80) &&
+             isOptBool(data, 'suspended') &&
+             isOptStr(data, 'suspensionReason', 300) &&
+             isOptInt(data, 'initialGradeLevel', 0, 12) &&
+             isOptStr(data, 'gradeStartDate', 30) &&
+             isOptStr(data, 'lastPromotedAt', 30) &&
+             isOptStr(data, 'nextPromotionDate', 30) &&
+             isOptStr(data, 'lastPromotionPeriod', 20) &&
+             isOptBool(data, 'graduated') &&
+             isOptList(data, 'gradeHistory', 30) &&
              isBoundedList(data, 'parentIds', 10) &&
              isBoundedList(data, 'linkedStudentIds', 10) &&
              isValidTs(data.createdAt) &&
@@ -139,9 +161,20 @@ service cloud.firestore {
     function isValidAppConfig(data) {
       return data.maintenanceMode is bool &&
              isStr(data.maintenanceMessage, 0, 400) &&
+             isOptBool(data, 'emergencyShutdown') &&
              data.aiEnabled is bool &&
              data.coursePanelEnabled is bool &&
              data.homeworkEnabled is bool &&
+             isOptBool(data, 'counselingEnabled') &&
+             isOptBool(data, 'timetableEnabled') &&
+             isOptBool(data, 'studySessionsEnabled') &&
+             isOptBool(data, 'supportEnabled') &&
+             isOptInt(data, 'promotionIntervalMonths', 1, 24) &&
+             isOptStr(data, 'globalAnnouncement', 400) &&
+             isOptList(data, 'disabledCourseIds', 200) &&
+             isOptStr(data, 'minSupportedVersion', 32) &&
+             isOptStr(data, 'mandatoryUpdateMessage', 300) &&
+             isOptStr(data, 'lastNotifiedReleaseTag', 32) &&
              isStr(data.updatedBy, 0, 150) &&
              isValidTs(data.updatedAt);
     }
@@ -314,6 +347,8 @@ service cloud.firestore {
       return isStr(data.name, 1, 120) &&
              isStr(data.managerId, 1, 128) &&
              isStr(data.joinCode, 1, 24) &&
+             isOptList(data, 'branches', 50) &&
+             isOptBool(data, 'disabled') &&
              isValidTs(data.createdAt) &&
              isValidTs(data.updatedAt);
     }
@@ -322,9 +357,13 @@ service cloud.firestore {
       return isStr(data.courseId, 1, 128) &&
              isStr(data.managerId, 1, 128) &&
              isStr(data.name, 1, 80) &&
+             isOptStr(data, 'branchName', 80) &&
              data.gradeLevel is int && data.gradeLevel >= 5 && data.gradeLevel <= 12 &&
              isStr(data.joinCode, 1, 24) &&
-             isBoundedList(data, 'teacherIds', 20) &&
+             isOptStr(data, 'counselorId', 128) &&
+             isOptStr(data, 'counselorName', 100) &&
+             isBoundedList(data, 'teacherIds', 30) &&
+             isOptMap(data, 'teacherSubjects', 40) &&
              isBoundedList(data, 'studentIds', 200) &&
              data.studentCount is int && data.studentCount >= 0 && data.studentCount <= 200 &&
              isValidTs(data.createdAt) &&
@@ -351,27 +390,32 @@ service cloud.firestore {
       allow list: if false;
       allow create, update: if isDeveloperAdmin() && configId == 'global' &&
         incoming().keys().hasAll(['maintenanceMode', 'maintenanceMessage', 'aiEnabled', 'coursePanelEnabled', 'homeworkEnabled', 'updatedBy', 'updatedAt']) &&
-        incoming().keys().hasOnly(['maintenanceMode', 'maintenanceMessage', 'aiEnabled', 'coursePanelEnabled', 'homeworkEnabled', 'updatedBy', 'updatedAt']) &&
+        incoming().keys().hasOnly(['maintenanceMode', 'maintenanceMessage', 'emergencyShutdown', 'aiEnabled', 'coursePanelEnabled', 'homeworkEnabled', 'counselingEnabled', 'timetableEnabled', 'studySessionsEnabled', 'supportEnabled', 'promotionIntervalMonths', 'globalAnnouncement', 'disabledCourseIds', 'minSupportedVersion', 'mandatoryUpdateMessage', 'lastNotifiedReleaseTag', 'updatedBy', 'updatedAt']) &&
         isValidAppConfig(incoming());
       allow delete: if false;
     }
 
-    // --- 1. User Profile (Owner or Developer Admin read) ---
+    // --- 1. User Profile (Owner read/safe-edit, Developer Admin full control) ---
     match /users/{userId} {
       allow get: if (isOwner(userId) || isDeveloperAdmin()) && isValidId(userId);
       allow list: if isDeveloperAdmin();
       allow create: if isOwner(userId) && isValidId(userId) &&
         incoming().userId == request.auth.uid &&
         incoming().keys().hasAll(['userId', 'displayName', 'email', 'role', 'gradeLevel', 'gradeStage', 'linkCode', 'parentIds', 'linkedStudentIds', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'role', 'gradeLevel', 'gradeStage', 'linkCode', 'courseId', 'classId', 'courseName', 'className', 'branch', 'parentIds', 'linkedStudentIds', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'role', 'gradeLevel', 'gradeStage', 'linkCode', 'courseId', 'classId', 'courseName', 'className', 'branch', 'branchName', 'suspended', 'suspensionReason', 'initialGradeLevel', 'gradeStartDate', 'lastPromotedAt', 'nextPromotionDate', 'lastPromotionPeriod', 'graduated', 'gradeHistory', 'parentIds', 'linkedStudentIds', 'lastActiveAt', 'createdAt', 'updatedAt']) &&
         isValidUserProfile(incoming());
-      allow update: if isOwner(userId) && isValidId(userId) &&
+      allow update: if isValidId(userId) &&
         isValidUserProfile(incoming()) &&
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         incoming().email == existing().email &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'gradeLevel', 'gradeStage', 'linkCode', 'courseId', 'classId', 'courseName', 'className', 'branch', 'parentIds', 'linkedStudentIds', 'updatedAt']);
-      allow delete: if isOwner(userId) && isValidId(userId);
+        (
+          isDeveloperAdmin() ||
+          // Regular users CANNOT escalate role, change grade level, graduate, or unsuspend themselves
+          (isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'linkCode', 'courseId', 'classId', 'courseName', 'className', 'branch', 'branchName', 'parentIds', 'linkedStudentIds', 'lastActiveAt', 'updatedAt']))
+        );
+      allow delete: if (isOwner(userId) || isDeveloperAdmin()) && isValidId(userId);
 
       // STRICT OWNER-ONLY: Private Question Uploads & Gemini AI Analyses
       match /privateQuestions/{questionId} {
@@ -519,6 +563,7 @@ service cloud.firestore {
     // --- 3. Role-Scoped Student Summaries (Also enables same-course leaderboard rankings) ---
     match /studentSummaries/{studentId} {
       allow get: if isSignedIn() && isValidId(studentId) && (
+        isDeveloperAdmin() ||
         existing().studentId == request.auth.uid ||
         request.auth.uid in existing().parentIds ||
         request.auth.uid in existing().teacherIds ||
@@ -528,6 +573,7 @@ service cloud.firestore {
           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.courseId == existing().courseId)
       );
       allow list: if isSignedIn() && (
+        isDeveloperAdmin() ||
         resource.data.studentId == request.auth.uid ||
         request.auth.uid in resource.data.parentIds ||
         request.auth.uid in resource.data.teacherIds ||
@@ -547,6 +593,7 @@ service cloud.firestore {
         incoming().studentId == existing().studentId &&
         incoming().createdAt == existing().createdAt &&
         (
+          isDeveloperAdmin() ||
           ((existing().studentId == request.auth.uid || existing().managerId == request.auth.uid) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'gradeLevel', 'gradeStage', 'averageNet', 'lastExamNet', 'lastExamName', 'classRank', 'courseRank', 'generalEvaluation', 'courseId', 'classId', 'className', 'managerId', 'parentIds', 'teacherIds', 'updatedAt'])) ||
           // Parent self-link branch: may only add own UID to parentIds
@@ -554,7 +601,7 @@ service cloud.firestore {
             incoming().parentIds.hasAll(existing().parentIds) &&
             incoming().parentIds.toSet().difference(existing().parentIds.toSet()).hasOnly([request.auth.uid]))
         );
-      allow delete: if isOwner(studentId) && isValidId(studentId);
+      allow delete: if (isOwner(studentId) || isDeveloperAdmin()) && isValidId(studentId);
     }
 
     // --- 4. Direct-Get Pairing & Join Codes (List Denied) ---
@@ -614,17 +661,16 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(courseId);
       allow list: if isSignedIn() && (resource.data.managerId == request.auth.uid || isDeveloperAdmin());
       allow create: if isSignedIn() && isValidId(courseId) &&
-        incoming().managerId == request.auth.uid &&
+        (incoming().managerId == request.auth.uid || isDeveloperAdmin()) &&
         incoming().keys().hasAll(['name', 'managerId', 'joinCode', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['name', 'managerId', 'joinCode', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['name', 'managerId', 'joinCode', 'branches', 'disabled', 'createdAt', 'updatedAt']) &&
         isValidCourse(incoming());
       allow update: if isSignedIn() && isValidId(courseId) &&
         isValidCourse(incoming()) &&
-        existing().managerId == request.auth.uid &&
-        incoming().managerId == existing().managerId &&
+        (existing().managerId == request.auth.uid || isDeveloperAdmin()) &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'joinCode', 'updatedAt']);
-      allow delete: if isSignedIn() && isValidId(courseId) && existing().managerId == request.auth.uid;
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'joinCode', 'branches', 'disabled', 'managerId', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(courseId) && (existing().managerId == request.auth.uid || isDeveloperAdmin());
 
       // Real teacher roster joined via course teacher join code
       match /teachers/{teacherId} {
@@ -660,20 +706,24 @@ service cloud.firestore {
 
       match /classes/{classId} {
         allow get: if isSignedIn() && isValidId(classId) && (
+          isDeveloperAdmin() ||
           existing().managerId == request.auth.uid ||
+          existing().counselorId == request.auth.uid ||
           request.auth.uid in existing().teacherIds ||
           request.auth.uid in existing().studentIds
         );
         allow list: if isSignedIn() && (
+          isDeveloperAdmin() ||
           resource.data.managerId == request.auth.uid ||
+          resource.data.counselorId == request.auth.uid ||
           request.auth.uid in resource.data.teacherIds ||
           request.auth.uid in resource.data.studentIds
         );
         allow create: if isSignedIn() && isValidId(classId) &&
-          incoming().managerId == request.auth.uid &&
+          (incoming().managerId == request.auth.uid || isDeveloperAdmin()) &&
           incoming().courseId == courseId &&
           incoming().keys().hasAll(['courseId', 'managerId', 'name', 'gradeLevel', 'joinCode', 'teacherIds', 'studentIds', 'studentCount', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['courseId', 'managerId', 'name', 'gradeLevel', 'joinCode', 'teacherIds', 'studentIds', 'studentCount', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['courseId', 'managerId', 'name', 'branchName', 'gradeLevel', 'joinCode', 'counselorId', 'counselorName', 'teacherIds', 'teacherSubjects', 'studentIds', 'studentCount', 'createdAt', 'updatedAt']) &&
           isValidCourseClass(incoming());
         allow update: if isSignedIn() && isValidId(classId) &&
           isValidCourseClass(incoming()) &&
@@ -681,15 +731,15 @@ service cloud.firestore {
           incoming().courseId == existing().courseId &&
           incoming().createdAt == existing().createdAt &&
           (
-            (existing().managerId == request.auth.uid &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'gradeLevel', 'joinCode', 'teacherIds', 'studentIds', 'studentCount', 'updatedAt'])) ||
+            ((existing().managerId == request.auth.uid || isDeveloperAdmin()) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'branchName', 'gradeLevel', 'joinCode', 'counselorId', 'counselorName', 'teacherIds', 'teacherSubjects', 'studentIds', 'studentCount', 'updatedAt'])) ||
             // Student self-join branch: may only add own UID and keep studentCount accurate
             (incoming().diff(existing()).affectedKeys().hasOnly(['studentIds', 'studentCount', 'updatedAt']) &&
               incoming().studentIds.hasAll(existing().studentIds) &&
               incoming().studentIds.toSet().difference(existing().studentIds.toSet()).hasOnly([request.auth.uid]) &&
               incoming().studentCount == incoming().studentIds.size())
           );
-        allow delete: if isSignedIn() && isValidId(classId) && existing().managerId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(classId) && (existing().managerId == request.auth.uid || isDeveloperAdmin());
       }
 
       match /bulkExams/{examId} {
@@ -839,6 +889,172 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(examId) && (
         existing().creatorId == request.auth.uid || existing().managerId == request.auth.uid || isDeveloperAdmin()
       );
+    }
+
+    // --- 6. Counselor Availability (shared schedule readable in course, writable by counselor/manager/admin) ---
+    match /counselorAvailability/{counselorId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(counselorId) &&
+        (request.auth.uid == counselorId || isDeveloperAdmin() || incoming().managerId == request.auth.uid) &&
+        incoming().counselorId == counselorId &&
+        isValidTs(incoming().updatedAt);
+      allow delete: if isSignedIn() && (request.auth.uid == counselorId || isDeveloperAdmin());
+    }
+
+    // --- 7. Appointments (Student <-> COUNSELOR only; branch TEACHER cannot manage counseling appointments) ---
+    match /appointments/{appointmentId} {
+      allow get: if isSignedIn() && isValidId(appointmentId) && (
+        isDeveloperAdmin() ||
+        existing().managerId == request.auth.uid ||
+        existing().counselorId == request.auth.uid ||
+        existing().studentId == request.auth.uid ||
+        request.auth.uid in existing().parentIds
+      );
+      allow list: if isSignedIn() && (
+        isDeveloperAdmin() ||
+        resource.data.managerId == request.auth.uid ||
+        resource.data.counselorId == request.auth.uid ||
+        resource.data.studentId == request.auth.uid ||
+        request.auth.uid in resource.data.parentIds
+      );
+      allow create: if isSignedIn() && isValidId(appointmentId) &&
+        incoming().studentId == request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        incoming().counselorId is string && incoming().counselorId.size() > 0 &&
+        incoming().counselorId != request.auth.uid &&
+        exists(/databases/$(database)/documents/users/$(incoming().counselorId)) &&
+        get(/databases/$(database)/documents/users/$(incoming().counselorId)).data.role == 'COUNSELOR' &&
+        isValidTs(incoming().createdAt) &&
+        isValidTs(incoming().updatedAt);
+      allow update: if isSignedIn() && isValidId(appointmentId) &&
+        incoming().studentId == existing().studentId &&
+        incoming().counselorId == existing().counselorId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isDeveloperAdmin() ||
+          (existing().counselorId == request.auth.uid &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'COUNSELOR' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'suggestedSlot', 'updatedAt'])) ||
+          (existing().managerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['verifiedByManager', 'updatedAt'])) ||
+          (existing().studentId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'studentFeedback', 'updatedAt']) &&
+            (incoming().status == 'CANCELLED' || incoming().status == existing().status))
+        );
+      allow delete: if isDeveloperAdmin() || (isSignedIn() && existing().studentId == request.auth.uid && existing().status == 'PENDING');
+    }
+
+    // --- 8. Private Counseling Records (STRICTLY Counselor Owner or Audited Dev Admin; NEVER branch teachers/parents/students) ---
+    match /counselingRecords/{recordId} {
+      allow get: if isSignedIn() && isValidId(recordId) && (
+        existing().counselorId == request.auth.uid || isDeveloperAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.counselorId == request.auth.uid || isDeveloperAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(recordId) &&
+        incoming().counselorId == request.auth.uid &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'COUNSELOR' &&
+        isValidTs(incoming().createdAt) &&
+        isValidTs(incoming().updatedAt);
+      allow update: if isSignedIn() && isValidId(recordId) &&
+        existing().counselorId == request.auth.uid &&
+        incoming().counselorId == existing().counselorId &&
+        incoming().studentId == existing().studentId &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isSignedIn() && (existing().counselorId == request.auth.uid || isDeveloperAdmin());
+    }
+
+    // --- 9. Shared Weekly Timetable ---
+    match /timetables/{entryId} {
+      allow get, list: if isSignedIn() && (
+        isDeveloperAdmin() ||
+        resource.data.managerId == request.auth.uid ||
+        resource.data.teacherId == request.auth.uid ||
+        request.auth.uid in resource.data.studentIds
+      );
+      allow create: if isSignedIn() && isValidId(entryId) &&
+        (incoming().managerId == request.auth.uid || incoming().teacherId == request.auth.uid || isDeveloperAdmin()) &&
+        isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt);
+      allow update: if isSignedIn() && isValidId(entryId) &&
+        (existing().managerId == request.auth.uid || existing().teacherId == request.auth.uid || isDeveloperAdmin());
+      allow delete: if isSignedIn() && isValidId(entryId) &&
+        (existing().managerId == request.auth.uid || existing().teacherId == request.auth.uid || isDeveloperAdmin());
+    }
+
+    // --- 10. Etüt / Study Sessions ---
+    match /studySessions/{sessionId} {
+      allow get, list: if isSignedIn() && (
+        isDeveloperAdmin() ||
+        resource.data.managerId == request.auth.uid ||
+        resource.data.teacherId == request.auth.uid ||
+        request.auth.uid in resource.data.studentIds
+      );
+      allow create: if isSignedIn() && isValidId(sessionId) &&
+        (incoming().managerId == request.auth.uid || incoming().teacherId == request.auth.uid || isDeveloperAdmin()) &&
+        isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt);
+      allow update: if isSignedIn() && isValidId(sessionId) && (
+        existing().managerId == request.auth.uid ||
+        existing().teacherId == request.auth.uid ||
+        isDeveloperAdmin() ||
+        (request.auth.uid in existing().studentIds &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['enrolledStudentIds', 'updatedAt']))
+      );
+      allow delete: if isSignedIn() && isValidId(sessionId) &&
+        (existing().managerId == request.auth.uid || existing().teacherId == request.auth.uid || isDeveloperAdmin());
+    }
+
+    // --- 11. In-App Support Center (Owner User <-> Developer Admin) ---
+    match /supportTickets/{ticketId} {
+      allow get: if isSignedIn() && isValidId(ticketId) && (existing().userId == request.auth.uid || isDeveloperAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isDeveloperAdmin());
+      allow create: if isSignedIn() && isValidId(ticketId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'NEW' &&
+        isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt);
+      allow update: if isSignedIn() && isValidId(ticketId) && (
+        isDeveloperAdmin() ||
+        (existing().userId == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['unreadForAdmin', 'unreadForUser', 'updatedAt']))
+      );
+      allow delete: if isDeveloperAdmin();
+
+      match /messages/{messageId} {
+        allow get, list: if isSignedIn() && (
+          isDeveloperAdmin() ||
+          get(/databases/$(database)/documents/supportTickets/$(ticketId)).data.userId == request.auth.uid
+        );
+        allow create: if isSignedIn() && isValidId(messageId) &&
+          incoming().senderId == request.auth.uid &&
+          incoming().isFromAdmin == isDeveloperAdmin() &&
+          (isDeveloperAdmin() || get(/databases/$(database)/documents/supportTickets/$(ticketId)).data.userId == request.auth.uid) &&
+          isValidTs(incoming().createdAt);
+        allow update, delete: if false;
+      }
+    }
+
+    // --- 12. Audit Logs (Append-only, strictly Dev Admin readable) ---
+    match /auditLogs/{logId} {
+      allow get, list: if isDeveloperAdmin();
+      allow create: if isSignedIn() && isValidId(logId) &&
+        incoming().actorId == request.auth.uid &&
+        isValidTs(incoming().createdAt);
+      allow update, delete: if false;
+    }
+
+    // --- 13. System Error Logs (Signed-in write, Dev Admin read/resolve) ---
+    match /systemErrors/{errorId} {
+      allow get, list: if isDeveloperAdmin();
+      allow create: if isSignedIn() && isValidId(errorId) && isValidTs(incoming().createdAt);
+      allow update: if isDeveloperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['resolved']);
+      allow delete: if isDeveloperAdmin();
+    }
+
+    // --- 14. Device Push Tokens (Owner only) ---
+    match /deviceTokens/{tokenId} {
+      allow get, list, delete: if isSignedIn() && (resource == null || resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow update: if isSignedIn() && resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid;
     }
   }
 }

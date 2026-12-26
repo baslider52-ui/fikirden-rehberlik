@@ -15,9 +15,40 @@ import com.example.MainActivity
 import com.example.R
 
 object AppNotificationHelper {
-    private const val CHANNEL_ID = "fikirden_updates"
+    const val CHANNEL_ID = "fikirden_updates"
     private const val CHANNEL_NAME = "Anlık Bildirimler"
     private const val CHANNEL_DESC = "Deneme sonuçları, sınıf ve görev bildirimleri"
+    private const val PREFS_NAME = "fikirden_notification_state"
+    private const val MAX_SEEN_IDS = 200
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun isPrimed(context: Context, userId: String): Boolean {
+        if (userId.isBlank()) return false
+        return prefs(context).getBoolean("primed_$userId", false)
+    }
+
+    fun getSeenIds(context: Context, userId: String): Set<String> {
+        if (userId.isBlank()) return emptySet()
+        return prefs(context).getStringSet("seen_$userId", emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun markSeen(context: Context, userId: String, ids: Collection<String>, markPrimed: Boolean = true) {
+        if (userId.isBlank()) return
+        val sp = prefs(context)
+        val merged = LinkedHashSet<String>()
+        sp.getStringSet("seen_$userId", emptySet())?.let { merged.addAll(it) }
+        ids.filter { it.isNotBlank() }.forEach { merged.add(it) }
+        val trimmed = if (merged.size > MAX_SEEN_IDS) {
+            merged.toList().takeLast(MAX_SEEN_IDS).toSet()
+        } else {
+            merged
+        }
+        val editor = sp.edit().putStringSet("seen_$userId", trimmed)
+        if (markPrimed) editor.putBoolean("primed_$userId", true)
+        editor.apply()
+    }
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -50,12 +81,20 @@ object AppNotificationHelper {
         context: Context,
         idSeed: String,
         title: String,
-        body: String
+        body: String,
+        openUpdates: Boolean = false,
+        updateTag: String = ""
     ) {
         if (!hasPermission(context)) return
         ensureChannel(context)
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (openUpdates) {
+                putExtra(UpdateConfig.EXTRA_OPEN_UPDATES, true)
+                if (updateTag.isNotBlank()) {
+                    putExtra(UpdateConfig.EXTRA_UPDATE_TAG, updateTag)
+                }
+            }
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
@@ -77,5 +116,21 @@ object AppNotificationHelper {
         } catch (_: SecurityException) {
             // Permission may have been revoked between check and notify
         }
+    }
+
+    fun showUpdateNotification(
+        context: Context,
+        tagName: String,
+        title: String = UpdateConfig.UPDATE_NOTIFICATION_TITLE,
+        body: String = UpdateConfig.UPDATE_NOTIFICATION_BODY
+    ) {
+        showNotification(
+            context = context,
+            idSeed = "app_update_$tagName",
+            title = title,
+            body = body,
+            openUpdates = true,
+            updateTag = tagName
+        )
     }
 }

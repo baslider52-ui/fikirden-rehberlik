@@ -57,18 +57,10 @@ import com.example.ui.theme.SemanticColors
 fun AboutScreen(
     onBack: () -> Unit,
     updateResult: UpdateCheckResult = UpdateCheckResult.Idle,
-    onCheckUpdate: ((String) -> Unit)? = null,
-    onDownloadUpdate: (() -> Unit)? = null,
-    onOpenRelease: (() -> Unit)? = null,
+    onOpenUpdates: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
-
-    val context = LocalContext.current
-    var configuredRepo by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        configuredRepo = AppUpdateManager.getConfiguredRepo(context)
-    }
 
     val currentVersion = remember {
         runCatching { AppVersion.parse("v${BuildConfig.VERSION_NAME}") }
@@ -182,50 +174,23 @@ fun AboutScreen(
                     textAlign = TextAlign.Center
                 )
 
-                if (configuredRepo.isNotBlank() && onCheckUpdate != null) {
+                if (onOpenUpdates != null) {
                     Spacer(Modifier.height(8.dp))
-                    val checking = updateResult is UpdateCheckResult.Checking
                     Button(
-                        onClick = { onCheckUpdate(configuredRepo) },
-                        enabled = !checking,
+                        onClick = onOpenUpdates,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
-                            .testTag("check_update_button")
+                            .testTag("about_open_updates_button")
                     ) {
-                        if (checking) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                color = PureWhite,
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Text("Güncelleme Kontrol Et")
-                        }
-                    }
-
-                    when (updateResult) {
-                        is UpdateCheckResult.UpToDate -> Text(
-                            text = "Uygulamanız güncel.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SemanticColors.successContent(),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        is UpdateCheckResult.UpdateAvailable -> {
-                            if (onDownloadUpdate != null) {
-                                Button(
-                                    onClick = onDownloadUpdate,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                ) {
-                                    Text("${updateResult.release.tagName} Sürümünü İndir")
-                                }
+                        Text(
+                            if (updateResult is UpdateCheckResult.UpdateAvailable) {
+                                "Uygulama Güncelleme (${updateResult.release.tagName})"
+                            } else {
+                                "Uygulama Güncelleme"
                             }
-                        }
-                        else -> Unit
+                        )
                     }
                 }
             }

@@ -89,11 +89,19 @@ fun CourseManagerScreen(
     onPublishAnnouncement: (classId: String, className: String, title: String, body: String, targets: List<StudentSummary>, teachers: List<String>) -> Unit = { _, _, _, _, _, _ -> },
     onDeleteAnnouncement: (String) -> Unit = {},
     onScheduleExam: (classId: String, className: String, publisher: String, booklet: String, type: String, date: String, time: String, targets: List<StudentSummary>, teachers: List<String>) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
-    onDeleteScheduledExam: (String) -> Unit = {}
+    onDeleteScheduledExam: (String) -> Unit = {},
+    onAddBranch: (String) -> Unit = {},
+    onAssignCounselor: (classId: String, counselorId: String, counselorName: String) -> Unit = { _, _, _ -> },
+    onVerifyAppointment: (itemId: String, verified: Boolean) -> Unit = { _, _ -> },
+    onAddTimetableEntry: (classId: String, className: String, teacherId: String, teacherName: String, subject: String, room: String, day: String, start: String, end: String, studentIds: List<String>) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onDeleteTimetableEntry: (String) -> Unit = {},
+    onCreateStudySession: (classId: String, className: String, subject: String, topic: String, date: String, time: String, capacity: Int, targets: List<StudentSummary>) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onDeleteStudySession: (String) -> Unit = {}
 ) {
     val clipboard = LocalClipboardManager.current
     var showCreateCourseDialog by remember { mutableStateOf(false) }
     var showCreateClassDialog by remember { mutableStateOf(false) }
+    var showAddBranchDialog by remember { mutableStateOf(false) }
     val coursePaused = !state.globalConfig.coursePanelEnabled && !state.isDeveloperAdmin
 
     LazyColumn(
@@ -245,6 +253,30 @@ fun CourseManagerScreen(
                         }
                     }
 
+                    // Branch Management
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = PureWhite),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Şubeler", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    TextButton(onClick = { showAddBranchDialog = true }) { Text("+ Şube Ekle") }
+                                }
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    (activeCourse.branches.ifEmpty { listOf("Merkez") }).forEach { br ->
+                                        Surface(shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                                            Text(br, modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Eyotek Announcements & Exam Calendar
                     item {
                         CourseAnnouncementsAndCalendarSection(
@@ -256,6 +288,26 @@ fun CourseManagerScreen(
                             onDeleteAnnouncement = onDeleteAnnouncement,
                             onScheduleExam = onScheduleExam,
                             onDeleteScheduledExam = onDeleteScheduledExam
+                        )
+                    }
+
+                    // Weekly Timetable & Etüt Management
+                    item {
+                        TimetableSection(
+                            entries = state.timetables,
+                            canEdit = !coursePaused && state.globalConfig.timetableEnabled,
+                            classes = state.courseClasses,
+                            teachers = state.teachers,
+                            onAddEntry = onAddTimetableEntry,
+                            onDeleteEntry = onDeleteTimetableEntry
+                        )
+                    }
+
+                    // Counselor Performance Metrics (NO private notes!)
+                    item {
+                        CounselorPerformanceSection(
+                            appointments = state.appointments,
+                            onVerify = onVerifyAppointment
                         )
                     }
 
@@ -462,6 +514,23 @@ fun CourseManagerScreen(
                                                 selected = assigned,
                                                 onClick = { onToggleTeacher(cls.id, t.id) },
                                                 label = { Text("${t.name} (${t.branch})") }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Text("Sınıf Rehber Öğretmeni", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                                val counselorOptions = state.teachers.filter { it.branch.contains("rehber", ignoreCase = true) }.ifEmpty { state.teachers }
+                                if (counselorOptions.isEmpty()) {
+                                    Text("Rehber öğretmen atamak için öğretmenin kursa katılması gerekir.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                } else {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        counselorOptions.forEach { c ->
+                                            val isSelected = cls.counselorId == c.id
+                                            FilterChip(
+                                                selected = isSelected,
+                                                onClick = { onAssignCounselor(cls.id, if (isSelected) "" else c.id, if (isSelected) "" else c.name) },
+                                                label = { Text(c.name) }
                                             )
                                         }
                                     }
@@ -730,6 +799,32 @@ fun CourseManagerScreen(
                 }) { Text("Oluştur") }
             },
             dismissButton = { TextButton(onClick = { showCreateClassDialog = false }) { Text("İptal") } }
+        )
+    }
+
+    if (showAddBranchDialog) {
+        var branchName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddBranchDialog = false },
+            title = { Text("Yeni Şube Ekle") },
+            text = {
+                OutlinedTextField(
+                    value = branchName,
+                    onValueChange = { branchName = it },
+                    label = { Text("Şube Adı (örn. Kadıköy Şube)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (branchName.isNotBlank()) {
+                        onAddBranch(branchName.trim())
+                        showAddBranchDialog = false
+                    }
+                }) { Text("Ekle") }
+            },
+            dismissButton = { TextButton(onClick = { showAddBranchDialog = false }) { Text("İptal") } }
         )
     }
 }

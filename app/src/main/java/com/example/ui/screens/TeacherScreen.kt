@@ -64,7 +64,9 @@ fun TeacherScreen(
     onPublishAnnouncement: (classId: String, className: String, title: String, body: String, targets: List<StudentSummary>, teachers: List<String>) -> Unit = { _, _, _, _, _, _ -> },
     onDeleteAnnouncement: (String) -> Unit = {},
     onScheduleExam: (classId: String, className: String, publisher: String, booklet: String, type: String, date: String, time: String, targets: List<StudentSummary>, teachers: List<String>) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
-    onDeleteScheduledExam: (String) -> Unit = {}
+    onDeleteScheduledExam: (String) -> Unit = {},
+    onCreateStudySession: (classId: String, className: String, subject: String, topic: String, date: String, time: String, capacity: Int, targets: List<StudentSummary>) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onDeleteStudySession: (String) -> Unit = {}
 ) {
     val profile = state.profile
     var joinCode by remember { mutableStateOf("") }
@@ -193,7 +195,7 @@ fun TeacherScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf("Öğrenciler", "Ödevler", "Yoklama", "Duyuru").forEachIndexed { idx, label ->
+                        listOf("Öğrenciler", "Ödev", "Yoklama", "Program", "Duyuru").forEachIndexed { idx, label ->
                             val selected = subTab == idx
                             Surface(
                                 onClick = { subTab = idx },
@@ -204,11 +206,11 @@ fun TeacherScreen(
                             ) {
                                 Text(
                                     text = label,
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (selected) PureWhite else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                 )
                             }
@@ -296,6 +298,19 @@ fun TeacherScreen(
                             onSaveAttendance = onSaveAttendance
                         )
                     }
+                    3 -> item {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            TimetableSection(entries = state.timetables, canEdit = false)
+                            StudySessionsSection(
+                                sessions = state.studySessions,
+                                currentUserId = profile?.userId.orEmpty(),
+                                canCreate = !coursePaused && state.globalConfig.studySessionsEnabled,
+                                targets = state.assignedStudents,
+                                onCreateSession = onCreateStudySession,
+                                onDeleteSession = onDeleteStudySession
+                            )
+                        }
+                    }
                     else -> item {
                         CourseAnnouncementsAndCalendarSection(
                             announcements = state.announcements,
@@ -354,6 +369,24 @@ fun TeacherScreen(
                         )
                     }
                 } else {
+                    val advice = com.example.model.TopicAdviceEngine.buildSuggestion(state.topicInsights)
+                    if (!advice.isNullOrBlank()) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = SemanticColors.warningContainer(),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Veri Tabanlı Öneri: $advice",
+                                    modifier = Modifier.padding(14.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = SemanticColors.onWarningContainer()
+                                )
+                            }
+                        }
+                    }
                     items(state.topicInsights) { insight ->
                         val barColor = when {
                             insight.masteryPercent >= 80 -> SemanticColors.successContent()

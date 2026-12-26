@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,7 +72,10 @@ fun StudentSubjectsScreen(
     onToggleHomework: (HomeworkItem) -> Unit,
     onOpenAiCoach: () -> Unit,
     onOpenResources: () -> Unit,
-    onOpenNotifications: () -> Unit
+    onOpenNotifications: () -> Unit,
+    onRequestAppointment: (counselorId: String, counselorName: String, date: String, timeSlot: String, topic: String, description: String) -> Unit = { _, _, _, _, _, _ -> },
+    onCancelAppointment: (com.example.model.AppointmentItem) -> Unit = {},
+    onToggleStudySessionEnroll: (com.example.model.StudySessionItem) -> Unit = {}
 ) {
     val grade = state.activeGradeLevel
     val subjects = remember(grade) { Curriculum.subjectsForGrade(grade).map { it.name } }
@@ -129,10 +133,10 @@ fun StudentSubjectsScreen(
         // Sleek Pill Tab Switcher
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("Dersler", "Ödevler (${state.homeworks.size})", "Yoklama & Duyuru").forEachIndexed { idx, label ->
+                listOf("Dersler", "Ödevler (${state.homeworks.size})", "Yoklama & Duyuru", "Program & Rehber").forEachIndexed { idx, label ->
                     val selected = activeSubTab == idx
                     Surface(
                         onClick = { activeSubTab = idx },
@@ -145,6 +149,7 @@ fun StudentSubjectsScreen(
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = if (selected) PureWhite else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         )
                     }
@@ -299,7 +304,7 @@ fun StudentSubjectsScreen(
                 }
             }
 
-            else -> {
+            2 -> {
                 // Attendance Summary
                 item {
                     val present = state.attendanceRecords.count { it.parsedStatus == AttendanceStatus.PRESENT }
@@ -367,6 +372,30 @@ fun StudentSubjectsScreen(
                             }
                         }
                     }
+                }
+            }
+
+            else -> {
+                item {
+                    StudentCounselorBookingCard(
+                        state = state,
+                        onRequestAppointment = onRequestAppointment,
+                        onCancelAppointment = onCancelAppointment
+                    )
+                }
+                item {
+                    TimetableSection(
+                        entries = state.timetables,
+                        canEdit = false
+                    )
+                }
+                item {
+                    StudySessionsSection(
+                        sessions = state.studySessions,
+                        currentUserId = state.profile?.userId.orEmpty(),
+                        canCreate = false,
+                        onToggleEnroll = onToggleStudySessionEnroll
+                    )
                 }
             }
         }

@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FamilyRestroom
 import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -530,6 +531,7 @@ private fun OnboardingRoleCard(
         UserRole.STUDENT -> Icons.Outlined.School
         UserRole.PARENT -> Icons.Outlined.FamilyRestroom
         UserRole.TEACHER -> Icons.Outlined.MenuBook
+        UserRole.COUNSELOR -> Icons.Outlined.Psychology
         UserRole.COURSE_MANAGER -> Icons.Outlined.AdminPanelSettings
     }
     Card(

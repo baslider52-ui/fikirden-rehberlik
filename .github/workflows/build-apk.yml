@@ -418,15 +418,22 @@ jobs:
           fi
 
           cp "$SOURCE_APK" "release-apks/${APK_NAME}"
+          (cd release-apks && sha256sum "$APK_NAME" > "${APK_NAME}.sha256")
+          APK_FILE_SHA256=$(awk '{print $1}' "release-apks/${APK_NAME}.sha256")
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256_name=${APK_NAME}.sha256" >> "$GITHUB_OUTPUT"
+          echo "apk_file_sha256=${APK_FILE_SHA256}" >> "$GITHUB_OUTPUT"
           echo "apk_variant=${APK_VARIANT}" >> "$GITHUB_OUTPUT"
           ls -lh release-apks/
+          cat "release-apks/${APK_NAME}.sha256"
 
-      - name: Upload APK artifact
+      - name: Upload APK and SHA-256 artifacts
         uses: actions/upload-artifact@v7
         with:
           name: fikirden-rehberlik-${{ steps.app_ver.outputs.version_tag }}
-          path: release-apks/${{ steps.package_apk.outputs.apk_name }}
+          path: |
+            release-apks/${{ steps.package_apk.outputs.apk_name }}
+            release-apks/${{ steps.package_apk.outputs.apk_sha256_name }}
           retention-days: 30
           if-no-files-found: error
 
@@ -438,12 +445,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VER_TAG: ${{ steps.app_ver.outputs.version_tag }}
           APK_NAME: ${{ steps.package_apk.outputs.apk_name }}
+          APK_SHA256_NAME: ${{ steps.package_apk.outputs.apk_sha256_name }}
         run: |
           EXISTING_ASSETS=$(gh release view "$VER_TAG" --json assets --jq '.assets[].name' 2>/dev/null || true)
           if [ -n "$EXISTING_ASSETS" ]; then
             while IFS= read -r ASSET_NAME; do
-              if [ -n "$ASSET_NAME" ] && [ "$ASSET_NAME" != "$APK_NAME" ] && printf '%s' "$ASSET_NAME" | grep -qiE '\.apk$'; then
-                echo "Removing old release APK asset: $ASSET_NAME"
+              if [ -n "$ASSET_NAME" ] && [ "$ASSET_NAME" != "$APK_NAME" ] && [ "$ASSET_NAME" != "$APK_SHA256_NAME" ] && printf '%s' "$ASSET_NAME" | grep -qiE '\.(apk|apk\.sha256)$'; then
+                echo "Removing old release asset: $ASSET_NAME"
                 gh release delete-asset "$VER_TAG" "$ASSET_NAME" --yes || true
               fi
             done <<< "$EXISTING_ASSETS"
@@ -462,7 +470,9 @@ jobs:
           generate_release_notes: true
           make_latest: "true"
           fail_on_unmatched_files: false
-          files: release-apks/${{ steps.package_apk.outputs.apk_name }}
+          files: |
+            release-apks/${{ steps.package_apk.outputs.apk_name }}
+            release-apks/${{ steps.package_apk.outputs.apk_sha256_name }}
 
       - name: Write build summary
         if: always()
@@ -477,6 +487,7 @@ jobs:
           REL_SHA1: ${{ steps.release_keystore.outputs.sha1 }}
           REL_SHA256: ${{ steps.release_keystore.outputs.sha256 }}
           APK_NAME: ${{ steps.package_apk.outputs.apk_name }}
+          APK_FILE_SHA256: ${{ steps.package_apk.outputs.apk_file_sha256 }}
           APK_VARIANT: ${{ steps.package_apk.outputs.apk_variant }}
           OUTCOME_DEBUG_KS: ${{ steps.debug_keystore.outcome }}
           OUTCOME_TESTS: ${{ steps.unit_tests.outcome }}
@@ -520,6 +531,9 @@ jobs:
                 echo "- **APK:** Hazır (\`${APK_NAME}\`, imzalı sürüm)"
               else
                 echo "- **APK:** Hazır (\`${APK_NAME}\`, release secret eksik olduğu için test imzasıyla üretildi)"
+              fi
+              if [ -n "$APK_FILE_SHA256" ]; then
+                echo "- **APK SHA-256:** \`${APK_FILE_SHA256}\`"
               fi
             else
               echo "- **APK:** Oluşturulamadı"

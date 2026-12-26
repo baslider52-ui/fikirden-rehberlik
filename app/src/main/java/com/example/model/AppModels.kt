@@ -10,6 +10,7 @@ enum class UserRole(val label: String, val shortLabel: String, val description: 
     STUDENT("Öğrenci", "Öğrenci", "Ders, deneme, kaynak ve AI soru analizi takibi"),
     PARENT("Veli", "Veli", "QR ile bağlanıp genel deneme ve gelişim takibi"),
     TEACHER("Öğretmen", "Öğretmen", "Atanan sınıflarda ayrıntılı konu ve ders analizi"),
+    COUNSELOR("Rehber Öğretmen", "Rehber", "Sınıf takibi, haftalık program ve birebir rehberlik randevuları"),
     COURSE_MANAGER("Kurs Yöneticisi", "Yönetici", "Sınıf, öğretmen, katılım kodu ve toplu deneme yönetimi");
 
     companion object {
@@ -51,13 +52,25 @@ data class UserProfile(
     val courseName: String = "",
     val className: String = "",
     val branch: String = "",
+    val branchName: String = "",
     val parentIds: List<String> = emptyList(),
     val linkedStudentIds: List<String> = emptyList(),
+    val suspended: Boolean = false,
+    val suspensionReason: String = "",
+    val initialGradeLevel: Int = 0,
+    val gradeStartDate: String = "",
+    val lastPromotedAt: String = "",
+    val nextPromotionDate: String = "",
+    val lastPromotionPeriod: String = "",
+    val graduated: Boolean = false,
+    val gradeHistory: List<String> = emptyList(),
+    val lastActiveAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val parsedRole: UserRole get() = UserRole.fromRaw(role)
     val parsedStage: GradeStage get() = GradeStage.fromRaw(gradeStage)
+    val gradeLabel: String get() = if (graduated) "Mezun" else if (gradeLevel in 5..12) "$gradeLevel. Sınıf" else "—"
 }
 
 @Keep
@@ -192,6 +205,8 @@ data class Course(
     val name: String = "",
     val managerId: String = "",
     val joinCode: String = "",
+    val branches: List<String> = emptyList(),
+    val disabled: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -203,9 +218,13 @@ data class CourseClass(
     val courseId: String = "",
     val managerId: String = "",
     val name: String = "",
+    val branchName: String = "",
     val gradeLevel: Int = 12,
     val joinCode: String = "",
+    val counselorId: String = "",
+    val counselorName: String = "",
     val teacherIds: List<String> = emptyList(),
+    val teacherSubjects: Map<String, String> = emptyMap(),
     val studentIds: List<String> = emptyList(),
     val studentCount: Int = 0,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -325,9 +344,20 @@ data class GlobalAppConfig(
     @DocumentId val id: String = "global",
     val maintenanceMode: Boolean = false,
     val maintenanceMessage: String = "Uygulamamız şu anda bakım molasında. Kısa süre içinde tekrar hizmetinizdeyiz.",
+    val emergencyShutdown: Boolean = false,
     val aiEnabled: Boolean = true,
     val coursePanelEnabled: Boolean = true,
     val homeworkEnabled: Boolean = true,
+    val counselingEnabled: Boolean = true,
+    val timetableEnabled: Boolean = true,
+    val studySessionsEnabled: Boolean = true,
+    val supportEnabled: Boolean = true,
+    val promotionIntervalMonths: Int = 12,
+    val globalAnnouncement: String = "",
+    val disabledCourseIds: List<String> = emptyList(),
+    val minSupportedVersion: String = "",
+    val mandatoryUpdateMessage: String = "",
+    val lastNotifiedReleaseTag: String = "",
     val updatedBy: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -432,11 +462,17 @@ data class PlatformStats(
     val studentCount: Int = 0,
     val parentCount: Int = 0,
     val teacherCount: Int = 0,
+    val counselorCount: Int = 0,
     val managerCount: Int = 0,
     val courseCount: Int = 0,
     val examCount: Int = 0,
     val homeworkCount: Int = 0,
-    val announcementCount: Int = 0
+    val announcementCount: Int = 0,
+    val openSupportCount: Int = 0,
+    val unresolvedErrorCount: Int = 0,
+    val pendingAppointmentCount: Int = 0,
+    val graduatedStudentCount: Int = 0,
+    val suspendedUserCount: Int = 0
 )
 
 object AdminConfig {

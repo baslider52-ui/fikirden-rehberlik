@@ -476,6 +476,20 @@ fun ParentScreen(
                                     Text(latestAnnouncement.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
+                            val childAppointments = state.appointments.filter { it.studentId == child.studentId }
+                            if (childAppointments.isNotEmpty()) {
+                                val latestAp = childAppointments.first()
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text("Rehberlik Randevusu (${latestAp.parsedStatus.label})", style = MaterialTheme.typography.labelSmall, color = NavyDeep, fontWeight = FontWeight.Bold)
+                                        Text("${latestAp.date} ${latestAp.timeSlot} • ${latestAp.counselorName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
                         }
                     }
                 }

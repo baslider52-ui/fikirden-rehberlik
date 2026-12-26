@@ -29,6 +29,8 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SupportAgent
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -75,10 +77,9 @@ fun ProfileScreen(
     onRegenerateLinkCode: () -> Unit,
     onSignOut: () -> Unit,
     updateResult: UpdateCheckResult = UpdateCheckResult.Idle,
-    onCheckUpdate: ((String) -> Unit)? = null,
-    onDownloadUpdate: (() -> Unit)? = null,
-    onOpenRelease: (() -> Unit)? = null,
-    onOpenDeveloperAdmin: (() -> Unit)? = null
+    onOpenUpdates: (() -> Unit)? = null,
+    onOpenDeveloperAdmin: (() -> Unit)? = null,
+    onOpenSupport: (() -> Unit)? = null
 ) {
     val profile = state.profile ?: return
     val clipboard = LocalClipboardManager.current
@@ -95,9 +96,12 @@ fun ProfileScreen(
         AboutScreen(
             onBack = { showAboutScreen = false },
             updateResult = updateResult,
-            onCheckUpdate = onCheckUpdate,
-            onDownloadUpdate = onDownloadUpdate,
-            onOpenRelease = onOpenRelease
+            onOpenUpdates = onOpenUpdates?.let { open ->
+                {
+                    showAboutScreen = false
+                    open()
+                }
+            }
         )
         return
     }
@@ -278,24 +282,65 @@ fun ProfileScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Sınıf & Dönem Bilgisi",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = profile.gradeLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                         Text(
-                            text = "Sınıf Seviyesi",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Dersler seçtiğiniz sınıf seviyesine göre güncellenir.",
+                            text = "Sınıf seviyesi güvenlik ve sıralama bütünlüğü için yılda bir kez otomatik yükseltilir (12. sınıf → Mezun).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(5, 6, 7, 8, 9, 10, 11, 12).forEach { g ->
-                                FilterChip(
-                                    selected = profile.gradeLevel == g,
-                                    onClick = { onUpdateGrade(g) },
-                                    label = { Text("$g") }
-                                )
+                        if (profile.initialGradeLevel in 5..12) {
+                            Text(
+                                text = "Başlangıç sınıfı: ${profile.initialGradeLevel}. Sınıf" +
+                                    if (profile.gradeStartDate.isNotBlank()) " (${profile.gradeStartDate})" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (!profile.graduated && profile.nextPromotionDate.isNotBlank()) {
+                            Text(
+                                text = "Sonraki otomatik geçiş: ${profile.nextPromotionDate}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (profile.gradeHistory.isNotEmpty()) {
+                            Text(
+                                text = "Sınıf Geçmişi: ${profile.gradeHistory.joinToString(" • ")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (onOpenSupport != null) {
+                            OutlinedButton(
+                                onClick = onOpenSupport,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Yanlış sınıf bilgisi? Destek talebi aç")
                             }
                         }
                     }
@@ -438,6 +483,118 @@ fun ProfileScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
+                    if (onOpenSupport != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .clickable { onOpenSupport() }
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                                .testTag("settings_support_row"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.SupportAgent,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Destek Merkezi",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (state.unreadSupportCountForUser > 0) "${state.unreadSupportCountForUser} yeni yanıtınız var" else "SSS ve canlı destek talepleri",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (state.unreadSupportCountForUser > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (onOpenUpdates != null) {
+                        val availableUpdate = updateResult as? UpdateCheckResult.UpdateAvailable
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .clickable { onOpenUpdates() }
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                                .testTag("settings_updates_row"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (availableUpdate != null) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.secondaryContainer
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Uygulama Güncelleme",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (availableUpdate != null) {
+                                        "Yeni sürüm hazır: ${availableUpdate.release.tagName}"
+                                    } else {
+                                        "Mevcut sürüm: $currentVersionLabel"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (availableUpdate != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (availableUpdate != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.primary
+                                ) {
+                                    Text(
+                                        text = "Yeni",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

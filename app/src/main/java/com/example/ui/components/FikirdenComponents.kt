@@ -56,8 +56,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.testTag
 import com.example.core.GitHubReleaseInfo
 import com.example.core.QrHelper
 import com.example.data.Curriculum
@@ -416,17 +418,24 @@ fun EmptyStateCard(
 fun UpdateAvailableBanner(
     release: GitHubReleaseInfo,
     currentVersion: String,
+    severity: com.example.core.UpdateSeverity = com.example.core.UpdateSeverity.OPTIONAL,
     onOpenDetails: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isCritical = severity == com.example.core.UpdateSeverity.CRITICAL
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag("update_available_banner"),
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.primaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+        color = if (isCritical) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
+        border = BorderStroke(
+            1.dp,
+            if (isCritical) MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+        )
     ) {
         Row(
             modifier = Modifier
@@ -438,30 +447,40 @@ fun UpdateAvailableBanner(
             Icon(
                 imageVector = Icons.Outlined.SystemUpdate,
                 contentDescription = "Güncelleme mevcut",
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                tint = if (isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier.size(22.dp)
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Yeni sürüm: ${release.tagName}",
+                    text = if (isCritical) "Kritik güncelleme: ${release.tagName}" else "Yeni sürüm: ${release.tagName}",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                    color = if (isCritical) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer
                 )
                 Text(
                     text = "Mevcut: $currentVersion",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                    color = (if (isCritical) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer).copy(alpha = 0.8f)
                 )
             }
-            TextButton(onClick = onDismiss) {
-                Text("Sonra", color = MaterialTheme.colorScheme.onPrimaryContainer)
+            if (!isCritical) {
+                TextButton(onClick = onDismiss) {
+                    Text("Sonra", color = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
             }
             Button(
                 onClick = onOpenDetails,
+                colors = if (isCritical) {
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                } else {
+                    ButtonDefaults.buttonColors()
+                },
                 shape = RoundedCornerShape(10.dp)
             ) {
-                Text("Güncelle")
+                Text(if (isCritical) "İncele" else "Güncelle")
             }
         }
     }
@@ -471,22 +490,25 @@ fun UpdateAvailableBanner(
 fun UpdateAvailableDialog(
     release: GitHubReleaseInfo,
     currentVersion: String,
-    onDownload: () -> Unit,
+    severity: com.example.core.UpdateSeverity = com.example.core.UpdateSeverity.OPTIONAL,
+    mandatoryMessage: String = "",
+    onOpenUpdates: () -> Unit,
     onOpenBrowser: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val isCritical = severity == com.example.core.UpdateSeverity.CRITICAL
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isCritical) onDismiss() },
         icon = {
             Icon(
                 imageVector = Icons.Outlined.SystemUpdate,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
+                tint = if (isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
             )
         },
         title = {
             Text(
-                text = "Yeni Sürüm Mevcut (${release.tagName})",
+                text = if (isCritical) "Kritik Güncelleme (${release.tagName})" else "Yeni Sürüm Mevcut (${release.tagName})",
                 color = MaterialTheme.colorScheme.onSurface
             )
         },
@@ -496,8 +518,16 @@ fun UpdateAvailableDialog(
                     text = "Mevcut sürüm: $currentVersion → Yeni sürüm: ${release.tagName}",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
+                    color = if (isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                 )
+                if (isCritical && mandatoryMessage.isNotBlank()) {
+                    Text(
+                        text = mandatoryMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 if (release.releaseNotes.isNotBlank()) {
                     Text(
                         text = release.releaseNotes.take(600),
@@ -506,13 +536,13 @@ fun UpdateAvailableDialog(
                     )
                 } else {
                     Text(
-                        text = "Yeni iyileştirmeler ve hata düzeltmeleri içeren sürümü indirebilirsiniz.",
+                        text = "Yeni iyileştirmeler ve hata düzeltmeleri içeren sürümü inceleyebilirsiniz.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Text(
-                    text = "İndirme tamamlandığında üst bildirim çubuğundan APK dosyasına dokunarak kurabilirsiniz.",
+                    text = "Güncelleme ekranından APK dosyasını indirip SHA-256 doğrulaması yapabilir veya resmi GitHub sayfasından kurabilirsiniz.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -526,15 +556,27 @@ fun UpdateAvailableDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onDownload) {
-                Text("APK İndir")
+            Button(
+                onClick = onOpenUpdates,
+                colors = if (isCritical) {
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                } else {
+                    ButtonDefaults.buttonColors()
+                }
+            ) {
+                Text("Güncelleme Ekranı")
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Kapat")
+        dismissButton = if (!isCritical) {
+            {
+                TextButton(onClick = onDismiss) {
+                    Text("Kapat")
+                }
             }
-        }
+        } else null
     )
 }
 
