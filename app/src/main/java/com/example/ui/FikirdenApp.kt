@@ -205,11 +205,13 @@ fun FikirdenApp(openUpdatesSignal: Int = 0) {
     }
 
     var showSplash by rememberSaveable { mutableStateOf(true) }
+    var pendingRegisteredName by rememberSaveable { mutableStateOf("") }
     val user = currentUser
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (user != null) {
             val uid = user.uid
+            val resolvedDisplayName = pendingRegisteredName.ifBlank { user.displayName.orEmpty() }
             key(uid) {
                 val vm: FikirdenViewModel = viewModel(
                     key = "auth_$uid",
@@ -224,15 +226,17 @@ fun FikirdenApp(openUpdatesSignal: Int = 0) {
                                 ecosystemRepository = EcosystemRepository(db),
                                 currentUserId = uid,
                                 initialEmail = user.email.orEmpty(),
-                                initialDisplayName = user.displayName.orEmpty()
+                                initialDisplayName = resolvedDisplayName
                             )
                         }
                     }
                 )
                 AuthenticatedShell(
                     viewModel = vm,
+                    fallbackDisplayName = resolvedDisplayName,
                     openUpdatesSignal = openUpdatesSignal,
                     onSignOut = {
+                        pendingRegisteredName = ""
                         NotificationSyncWorker.cancel(context)
                         scope.launch {
                             withTimeoutOrNull(3_000L) {
@@ -254,8 +258,9 @@ fun FikirdenApp(openUpdatesSignal: Int = 0) {
         } else {
             AuthScreen(
                 onGoogleAuthSuccess = { currentUser = auth?.currentUser },
+                onRegisteredWithName = { savedName -> pendingRegisteredName = savedName.trim() },
                 configurationWarning = if (auth == null) {
-                    "Uygulama bağlantı yapılandırması eksik olduğu için Google ile giriş şu an kullanılamıyor. Lütfen yöneticinizle iletişime geçin."
+                    "Uygulama bağlantı yapılandırması eksik olduğu için giriş şu an kullanılamıyor. Lütfen yöneticinizle iletişime geçin."
                 } else {
                     null
                 }
@@ -276,6 +281,7 @@ fun FikirdenApp(openUpdatesSignal: Int = 0) {
 @Composable
 private fun AuthenticatedShell(
     viewModel: FikirdenViewModel,
+    fallbackDisplayName: String,
     openUpdatesSignal: Int,
     onSignOut: () -> Unit
 ) {
@@ -468,7 +474,7 @@ private fun AuthenticatedShell(
 
     if ((state.needsOnboarding || state.profile == null) && !state.isDeveloperAdmin) {
         OnboardingScreen(
-            initialName = state.profile?.displayName.orEmpty(),
+            initialName = state.profile?.displayName?.takeIf { it.isNotBlank() } ?: fallbackDisplayName,
             isLoading = state.isLoading,
             errorMessage = state.errorMessage,
             onComplete = { name, role, grade, courseCode, parentCode, teacherBranch, teacherCode ->

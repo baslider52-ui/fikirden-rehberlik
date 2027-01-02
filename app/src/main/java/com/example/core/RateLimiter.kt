@@ -65,4 +65,11 @@ object AppRateLimiters {
         windowMillis = 10L * 60_000L,
         minIntervalMillis = 5_000L
     )
+
+    /** Max 8 email/password auth or reset requests per minute with 1s spacing. */
+    val authRequests = SlidingWindowRateLimiter(
+        maxRequests = 8,
+        windowMillis = 60_000L,
+        minIntervalMillis = 1_000L
+    )
 }
