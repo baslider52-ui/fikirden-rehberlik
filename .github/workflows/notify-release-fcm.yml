@@ -116,8 +116,8 @@ jobs:
         run: |
           if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
             echo "has_secret=false" >> "$GITHUB_OUTPUT"
-            echo "::error::FIREBASE_SERVICE_ACCOUNT_JSON secret tanımlı değil! Gerçek FCM bildirimi gönderilemedi. GitHub Repository > Settings > Secrets and variables > Actions bölümünden ekleyin."
-            exit 1
+            echo "::warning::FIREBASE_SERVICE_ACCOUNT_JSON secret tanımlı olmadığı için anlık FCM bildirimi atlandı. Sürüm ve APK Releases sayfasında yayınlandı. Anlık bildirimleri açmak için GitHub Repository > Settings > Secrets and variables > Actions bölümüne FIREBASE_SERVICE_ACCOUNT_JSON ekleyin."
+            exit 0
           fi
           echo "has_secret=true" >> "$GITHUB_OUTPUT"
 
@@ -273,7 +273,7 @@ jobs:
             elif [ "$SKIP_REASON" = "missing_apk" ]; then
               echo "- **Durum:** Başarısız (sürümde APK dosyası bulunamadı)"
             elif [ "$HAS_SECRET" = "false" ]; then
-              echo "- **Durum:** Başarısız — GitHub Secret \`FIREBASE_SERVICE_ACCOUNT_JSON\` eksik"
+              echo "- **Durum:** Atlandı — GitHub Secret \`FIREBASE_SERVICE_ACCOUNT_JSON\` henüz eklenmediği için isteğe bağlı FCM bildirimi gönderilmedi (APK sürümü yayınlandı)"
             elif [ "$SEND_OUTCOME" = "success" ]; then
               echo "- **Durum:** Gerçek FCM HTTP v1 bildirimi gönderildi (\`${MSG_ID}\`)"
             else

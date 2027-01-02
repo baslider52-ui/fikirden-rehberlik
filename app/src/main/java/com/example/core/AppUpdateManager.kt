@@ -5,7 +5,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -94,12 +95,18 @@ sealed interface ApkDownloadState {
     data class Failed(val message: String) : ApkDownloadState
 }
 
+enum class ApkInstallLaunchResult {
+    LAUNCHED,
+    PERMISSION_REQUIRED,
+    FAILED
+}
+
 /**
  * GitHub Releases OTA update checker, rate-limit handler, secure APK downloader,
- * SHA-256 integrity verifier, and Creator-Program-compliant hand-off helper.
+ * SHA-256 integrity verifier, and native Android APK installer launcher.
  *
- * NOTE: Deliberately does NOT declare REQUEST_INSTALL_PACKAGES or invoke PackageInstaller /
- * Intent.ACTION_INSTALL_PACKAGE to preserve Google Play Creator Program compliance.
+ * Uses REQUEST_INSTALL_PACKAGES + FileProvider scoped strictly to internal cacheDir/updates/
+ * to present Android's standard system update confirmation dialog for direct APK updates.
  */
 object AppUpdateManager {
 
@@ -180,6 +187,16 @@ object AppUpdateManager {
         if (rateReset > nowMillis) return true
         val lastCheck = getLastCheckMillis(context)
         return lastCheck > 0L && (nowMillis - lastCheck) < UpdateConfig.AUTO_CHECK_MIN_GAP_MS
+    }
+
+    suspend fun shouldSkipForegroundAutoCheck(
+        context: Context,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        val rateReset = getRateLimitResetMillis(context)
+        if (rateReset > nowMillis) return true
+        val lastCheck = getLastCheckMillis(context)
+        return lastCheck > 0L && (nowMillis - lastCheck) < UpdateConfig.FOREGROUND_CHECK_MIN_GAP_MS
     }
 
     /**
@@ -386,13 +403,24 @@ object AppUpdateManager {
             return@withContext state
         }
 
-        val dir = context.applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-            ?: File(context.applicationContext.cacheDir, "updates")
+        val dir = File(context.applicationContext.cacheDir, "updates")
         if (!dir.exists()) dir.mkdirs()
+        // Clean previous cached APK files before downloading the new release
+        dir.listFiles()?.forEach { old ->
+            if (old.isFile && old.name.endsWith(".apk", ignoreCase = true)) {
+                runCatching { old.delete() }
+            }
+        }
 
         val safeFileName = (release.apkFileName ?: "fikirden-mentor-${release.tagName}.apk")
             .replace(Regex("[^A-Za-z0-9._-]"), "_")
         val targetFile = File(dir, safeFileName)
+        val dirCanonical = dir.canonicalPath + File.separator
+        if (!targetFile.canonicalPath.startsWith(dirCanonical)) {
+            val state = ApkDownloadState.Failed("Güvenli indirme dosya yolu doğrulanamadı.")
+            onState(state)
+            return@withContext state
+        }
         if (targetFile.exists()) targetFile.delete()
 
         val expectedHash = release.expectedSha256
@@ -530,9 +558,71 @@ object AppUpdateManager {
         }
     }
 
+    fun canInstallPackages(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+        } else {
+            true
+        }
+
+    fun openInstallPermissionSettings(context: Context): Result<Unit> = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+        Result.success(Unit)
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
     /**
-     * Compliant zero-permission hand-off: opens the official GitHub Release page in browser.
-     * Avoids REQUEST_INSTALL_PACKAGES / PackageInstaller / Intent.ACTION_INSTALL_PACKAGE.
+     * Launches Android's native system package installer dialog ("Bu uygulamayı güncellemek istiyor musunuz? -> Güncelle")
+     * strictly for a verified APK residing inside internal cacheDir/updates/.
+     */
+    fun launchApkInstaller(context: Context, apkFilePath: String): Pair<ApkInstallLaunchResult, String?> {
+        val updatesDir = File(context.applicationContext.cacheDir, "updates")
+        val apkFile = File(apkFilePath)
+        val validLocation = runCatching {
+            apkFile.exists() &&
+                apkFile.isFile &&
+                apkFile.name.endsWith(".apk", ignoreCase = true) &&
+                apkFile.canonicalPath.startsWith(updatesDir.canonicalPath + File.separator)
+        }.getOrDefault(false)
+
+        if (!validLocation) {
+            return ApkInstallLaunchResult.FAILED to "Güncelleme dosyası bulunamadı. Lütfen yeniden indirin."
+        }
+
+        if (!canInstallPackages(context)) {
+            openInstallPermissionSettings(context)
+            return ApkInstallLaunchResult.PERMISSION_REQUIRED to
+                "Kurulum için 'Bu kaynaktan izin ver' ayarını açın; geri döndüğünüzde güncelleme otomatik başlayacak."
+        }
+
+        return try {
+            val uri = FileProvider.getUriForFile(
+                context.applicationContext,
+                "${context.packageName}.fileprovider",
+                apkFile
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            ApkInstallLaunchResult.LAUNCHED to null
+        } catch (_: Exception) {
+            ApkInstallLaunchResult.FAILED to "Kurulum ekranı açılamadı. Lütfen Sürüm Sayfası üzerinden indirin."
+        }
+    }
+
+    /**
+     * Fallback zero-permission browser opener for the official release page.
      */
     fun openInBrowser(context: Context, url: String, expectedRepo: String = ""): Result<Unit> = try {
         if (!isSafeGitHubUrl(url, expectedRepo)) {
@@ -559,7 +649,7 @@ object AppUpdateManager {
                 connectTimeout = 12_000
                 readTimeout = 20_000
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "FikirdenRehberlik-Android")
+                setRequestProperty("User-Agent", "FikirdenMentor-Android")
             }
             val code = conn.responseCode
             if (code in 301..308) {

@@ -71,6 +71,7 @@ import com.example.core.AppUpdateManager
 import com.example.core.FcmTokenManager
 import com.example.core.GitHubReleaseInfo
 import com.example.core.UpdateCheckResult
+import com.example.core.UpdateConfig
 import com.example.core.UpdateSeverity
 import com.example.ui.theme.SemanticColors
 import kotlinx.coroutines.launch
@@ -82,6 +83,7 @@ fun AppUpdateScreen(
     canEditRepo: Boolean,
     onCheckUpdate: (String?) -> Unit,
     onDownloadAndVerify: (GitHubReleaseInfo, String) -> Unit,
+    onInstallVerifiedApk: (String) -> Unit = {},
     onOpenReleasePage: (String, String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -100,8 +102,12 @@ fun AppUpdateScreen(
     val currentVersionLabel = remember { AppUpdateManager.currentVersionLabel() }
 
     LaunchedEffect(Unit) {
-        configuredRepo = AppUpdateManager.getConfiguredRepo(context)
+        val repo = AppUpdateManager.getConfiguredRepo(context)
+        configuredRepo = repo
         lastCheckMs = AppUpdateManager.getLastCheckMillis(context)
+        if (repo.isNotBlank() && (updateResult is UpdateCheckResult.Idle || updateResult is UpdateCheckResult.Error)) {
+            onCheckUpdate(repo)
+        }
     }
 
     LaunchedEffect(updateResult) {
@@ -354,6 +360,7 @@ fun AppUpdateScreen(
                             onClick = { onCheckUpdate(configuredRepo.takeIf { it.isNotBlank() }) },
                             enabled = !isChecking && !isDownloading,
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
@@ -366,7 +373,11 @@ fun AppUpdateScreen(
                                     strokeWidth = 2.dp
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text("Kontrol Ediliyor...")
+                                Text(
+                                    text = "Kontrol Ediliyor...",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             } else {
                                 Icon(
                                     imageVector = Icons.Outlined.Refresh,
@@ -374,7 +385,11 @@ fun AppUpdateScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text("Güncellemeleri Kontrol Et")
+                                Text(
+                                    text = "Güncelleme Kontrol Et",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -451,11 +466,22 @@ fun AppUpdateScreen(
                                 DownloadStatusBlock(state = downloadState)
                             }
 
-                            if (!available.release.apkDownloadUrl.isNullOrBlank() && configuredRepo.isNotBlank()) {
+                            val effectiveRepo = configuredRepo.ifBlank { UpdateConfig.buildTimeRepo() }
+                            val directApkUrl = available.release.apkDownloadUrl
+                            val verifiedState = downloadState as? ApkDownloadState.Verified
+
+                            if (!directApkUrl.isNullOrBlank()) {
                                 Button(
-                                    onClick = { onDownloadAndVerify(available.release, configuredRepo) },
+                                    onClick = {
+                                        if (verifiedState != null) {
+                                            onInstallVerifiedApk(verifiedState.filePath)
+                                        } else {
+                                            onDownloadAndVerify(available.release, effectiveRepo)
+                                        }
+                                    },
                                     enabled = !isDownloading,
                                     shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = MaterialTheme.colorScheme.primary,
                                         contentColor = MaterialTheme.colorScheme.onPrimary
@@ -466,25 +492,32 @@ fun AppUpdateScreen(
                                         .testTag("update_download_apk_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.CloudDownload,
+                                        imageVector = if (verifiedState != null) {
+                                            Icons.Outlined.SystemUpdate
+                                        } else {
+                                            Icons.Outlined.CloudDownload
+                                        },
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        when (downloadState) {
+                                        text = when (downloadState) {
                                             is ApkDownloadState.Downloading -> "İndiriliyor..."
                                             is ApkDownloadState.Verifying -> "Doğrulanıyor..."
-                                            is ApkDownloadState.Verified -> "Yeniden İndir ve Doğrula"
-                                            else -> "APK İndir ve Doğrula"
-                                        }
+                                            is ApkDownloadState.Verified -> "Kurulumu Başlat"
+                                            else -> "Güncelle"
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
 
                             OutlinedButton(
-                                onClick = { onOpenReleasePage(available.release.htmlUrl, configuredRepo) },
+                                onClick = { onOpenReleasePage(available.release.htmlUrl, effectiveRepo) },
                                 shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
@@ -496,11 +529,15 @@ fun AppUpdateScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text("Sürüm Sayfasını Aç")
+                                Text(
+                                    text = "Sürüm Sayfası",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
 
                             Text(
-                                text = "Güvenlik ve mağaza uyumluluğu gereği uygulama doğrudan kendi içinden paket yüklemez. İndirilen dosyanın bütünlüğü doğrulandıktan sonra resmi sürüm sayfası üzerinden standart kurulum yapabilirsiniz.",
+                                text = "Güncelle düğmesine bastığınızda APK uygulama içinde indirilir, doğrulanır ve Android kurulum penceresi otomatik açılır.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

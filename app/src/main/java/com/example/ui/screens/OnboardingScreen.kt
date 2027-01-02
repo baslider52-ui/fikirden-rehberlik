@@ -72,6 +72,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.Curriculum
@@ -269,7 +270,13 @@ fun OnboardingScreen(
                                 selectedStage = GradeStage.MIDDLE_SCHOOL
                                 if (selectedGrade !in 5..8) selectedGrade = 8
                             },
-                            label = { Text("Ortaokul (5-8)") },
+                            label = {
+                                Text(
+                                    text = "Ortaokul (5-8)",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("stage_middle_chip")
@@ -280,7 +287,13 @@ fun OnboardingScreen(
                                 selectedStage = GradeStage.HIGH_SCHOOL
                                 if (selectedGrade !in 9..12) selectedGrade = 12
                             },
-                            label = { Text("Lise (9-12)") },
+                            label = {
+                                Text(
+                                    text = "Lise (9-12)",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("stage_high_chip")
@@ -497,24 +510,29 @@ fun OnboardingScreen(
                     )
                 },
                 enabled = !isLoading,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(48.dp)
                     .testTag("onboarding_continue_button")
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
                         color = MaterialTheme.colorScheme.onPrimary,
                         strokeWidth = 2.dp
                     )
                 } else {
-                    Text("Profili Oluştur", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = "Profili Oluştur",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

@@ -91,13 +91,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
 import com.example.core.ApkDownloadState
+import com.example.core.ApkInstallLaunchResult
 import com.example.core.AppNotificationHelper
 import com.example.core.AppPreferences
 import com.example.core.AppPreferencesManager
@@ -301,6 +305,8 @@ private fun AuthenticatedShell(
     var updateResult by remember { mutableStateOf<UpdateCheckResult>(UpdateCheckResult.Idle) }
     var downloadState by remember { mutableStateOf<ApkDownloadState>(ApkDownloadState.Idle) }
     var bannerDismissedForTag by remember { mutableStateOf<String?>(null) }
+    var autoPromptedUpdateTag by rememberSaveable { mutableStateOf("") }
+    var pendingInstallApkPath by rememberSaveable { mutableStateOf("") }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showUpdatesOverlay by remember { mutableStateOf(false) }
     var lastHandledUpdatesSignal by rememberSaveable { mutableIntStateOf(0) }
@@ -410,6 +416,7 @@ private fun AuthenticatedShell(
     }
 
     fun triggerUpdateCheck(repoOverride: String? = null) {
+        if (updateResult is UpdateCheckResult.Checking) return
         scope.launch {
             updateResult = UpdateCheckResult.Checking
             val result = AppUpdateManager.checkForUpdate(
@@ -419,14 +426,45 @@ private fun AuthenticatedShell(
                 mandatoryMessage = state.globalConfig.mandatoryUpdateMessage
             )
             updateResult = result
+            if (result is UpdateCheckResult.UpdateAvailable) {
+                val tag = result.release.tagName
+                if (result.severity == UpdateSeverity.CRITICAL || autoPromptedUpdateTag != tag) {
+                    autoPromptedUpdateTag = tag
+                    showUpdateDialog = true
+                }
+            }
         }
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(Unit) {
         val configuredRepo = AppUpdateManager.getConfiguredRepo(context)
-        if (configuredRepo.isNotBlank() && !AppUpdateManager.shouldSkipAutoCheck(context)) {
+        if (configuredRepo.isNotBlank() && !AppUpdateManager.shouldSkipForegroundAutoCheck(context)) {
             triggerUpdateCheck(configuredRepo)
         }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (pendingInstallApkPath.isNotBlank() && AppUpdateManager.canInstallPackages(context)) {
+                    val path = pendingInstallApkPath
+                    pendingInstallApkPath = ""
+                    val (installRes, msg) = AppUpdateManager.launchApkInstaller(context, path)
+                    if (installRes == ApkInstallLaunchResult.FAILED && !msg.isNullOrBlank()) {
+                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                    }
+                }
+                scope.launch {
+                    val configuredRepo = AppUpdateManager.getConfiguredRepo(context)
+                    if (configuredRepo.isNotBlank() && !AppUpdateManager.shouldSkipForegroundAutoCheck(context)) {
+                        triggerUpdateCheck(configuredRepo)
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(openUpdatesSignal) {
@@ -493,17 +531,41 @@ private fun AuthenticatedShell(
     }
 
     val availableUpdate = updateResult as? UpdateCheckResult.UpdateAvailable
+    val handleInstallApk: (String) -> Unit = { filePath ->
+        val (status, msg) = AppUpdateManager.launchApkInstaller(context, filePath)
+        when (status) {
+            ApkInstallLaunchResult.LAUNCHED -> {
+                pendingInstallApkPath = ""
+            }
+            ApkInstallLaunchResult.PERMISSION_REQUIRED -> {
+                pendingInstallApkPath = filePath
+                if (!msg.isNullOrBlank()) {
+                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                }
+            }
+            ApkInstallLaunchResult.FAILED -> {
+                pendingInstallApkPath = ""
+                if (!msg.isNullOrBlank()) {
+                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                }
+            }
+        }
+    }
     val handleDownloadAndVerify: (GitHubReleaseInfo, String) -> Unit = { release, repo ->
-        scope.launch {
-            downloadState = ApkDownloadState.Downloading(0f, 0L, release.apkSizeBytes)
-            val result = AppUpdateManager.downloadAndVerifyApk(
-                context = context,
-                release = release,
-                expectedRepo = repo,
-                onState = { st -> downloadState = st }
-            )
-            if (result is ApkDownloadState.Failed) {
-                snackbarHostState.showSnackbar(result.message)
+        if (downloadState !is ApkDownloadState.Downloading && downloadState !is ApkDownloadState.Verifying) {
+            scope.launch {
+                downloadState = ApkDownloadState.Downloading(0f, 0L, release.apkSizeBytes)
+                val result = AppUpdateManager.downloadAndVerifyApk(
+                    context = context,
+                    release = release,
+                    expectedRepo = repo,
+                    onState = { st -> downloadState = st }
+                )
+                when (result) {
+                    is ApkDownloadState.Verified -> handleInstallApk(result.filePath)
+                    is ApkDownloadState.Failed -> snackbarHostState.showSnackbar(result.message)
+                    else -> Unit
+                }
             }
         }
     }
@@ -512,6 +574,23 @@ private fun AuthenticatedShell(
         res.onFailure { err ->
             scope.launch {
                 snackbarHostState.showSnackbar(err.localizedMessage ?: "Tarayıcı açılamadı.")
+            }
+        }
+    }
+    val handleStartInAppUpdate: (GitHubReleaseInfo) -> Unit = { release ->
+        showUpdateDialog = false
+        showUpdatesOverlay = true
+        val currentVerified = downloadState as? ApkDownloadState.Verified
+        if (currentVerified != null) {
+            handleInstallApk(currentVerified.filePath)
+        } else {
+            scope.launch {
+                val repo = AppUpdateManager.getConfiguredRepo(context)
+                if (!release.apkDownloadUrl.isNullOrBlank()) {
+                    handleDownloadAndVerify(release, repo)
+                } else {
+                    handleOpenReleaseUrl(release.htmlUrl, repo)
+                }
             }
         }
     }
@@ -533,6 +612,7 @@ private fun AuthenticatedShell(
                     canEditRepo = state.isDeveloperAdmin,
                     onCheckUpdate = { repo -> triggerUpdateCheck(repo) },
                     onDownloadAndVerify = handleDownloadAndVerify,
+                    onInstallVerifiedApk = handleInstallApk,
                     onOpenReleasePage = handleOpenReleaseUrl,
                     onBack = { showUpdatesOverlay = false }
                 )
@@ -560,7 +640,8 @@ private fun AuthenticatedShell(
                         release = availableUpdate.release,
                         currentVersion = availableUpdate.currentVersion,
                         severity = availableUpdate.severity,
-                        onOpenDetails = { showUpdatesOverlay = true },
+                        onOpenDetails = { handleStartInAppUpdate(availableUpdate.release) },
+                        onInspectDetails = { showUpdatesOverlay = true },
                         onDismiss = { bannerDismissedForTag = availableUpdate.release.tagName }
                     )
                 }
@@ -721,7 +802,7 @@ private fun AuthenticatedShell(
 
     val handleOpenRelease: () -> Unit = {
         availableUpdate?.let { info ->
-            handleOpenReleaseUrl(info.release.htmlUrl, "")
+            handleStartInAppUpdate(info.release)
         }
     }
 
@@ -840,7 +921,8 @@ private fun AuthenticatedShell(
                             release = availableUpdate.release,
                             currentVersion = availableUpdate.currentVersion,
                             severity = availableUpdate.severity,
-                            onOpenDetails = { showUpdatesOverlay = true },
+                            onOpenDetails = { handleStartInAppUpdate(availableUpdate.release) },
+                            onInspectDetails = { showUpdatesOverlay = true },
                             onDismiss = { bannerDismissedForTag = availableUpdate.release.tagName }
                         )
                     }

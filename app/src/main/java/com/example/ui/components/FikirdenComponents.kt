@@ -420,11 +420,13 @@ fun UpdateAvailableBanner(
     currentVersion: String,
     severity: com.example.core.UpdateSeverity = com.example.core.UpdateSeverity.OPTIONAL,
     onOpenDetails: () -> Unit,
+    onInspectDetails: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isCritical = severity == com.example.core.UpdateSeverity.CRITICAL
     Surface(
+        onClick = { (onInspectDetails ?: onOpenDetails)() },
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -437,50 +439,80 @@ fun UpdateAvailableBanner(
             else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
         )
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(
-                imageVector = Icons.Outlined.SystemUpdate,
-                contentDescription = "Güncelleme mevcut",
-                tint = if (isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(22.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (isCritical) "Kritik güncelleme: ${release.tagName}" else "Yeni sürüm: ${release.tagName}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isCritical) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.SystemUpdate,
+                    contentDescription = "Güncelleme mevcut",
+                    tint = if (isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(22.dp)
                 )
-                Text(
-                    text = "Mevcut: $currentVersion",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = (if (isCritical) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer).copy(alpha = 0.8f)
-                )
-            }
-            if (!isCritical) {
-                TextButton(onClick = onDismiss) {
-                    Text("Sonra", color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isCritical) "Kritik güncelleme: ${release.tagName}" else "Yeni sürüm mevcut: ${release.tagName}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isCritical) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Mevcut sürüm: $currentVersion",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = (if (isCritical) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer).copy(alpha = 0.8f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
-            Button(
-                onClick = onOpenDetails,
-                colors = if (isCritical) {
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError
-                    )
-                } else {
-                    ButtonDefaults.buttonColors()
-                },
-                shape = RoundedCornerShape(10.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(if (isCritical) "İncele" else "Güncelle")
+                if (!isCritical) {
+                    TextButton(
+                        onClick = onDismiss,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Sonra",
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
+                Button(
+                    onClick = onOpenDetails,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                    colors = if (isCritical) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.testTag("update_banner_action_button")
+                ) {
+                    Text(
+                        text = "Güncelle",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -542,22 +574,28 @@ fun UpdateAvailableDialog(
                     )
                 }
                 Text(
-                    text = "Güncelleme ekranından dosyayı indirip SHA-256 doğrulaması yapabilir veya resmi sürüm sayfasından kurabilirsiniz.",
+                    text = "Güncelle düğmesine bastığınızda yeni sürüm uygulama içinde indirilir ve Android kurulum penceresi otomatik açılır.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedButton(
-                    onClick = onOpenBrowser,
+                    onClick = onOpenUpdates,
                     shape = RoundedCornerShape(10.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Sürüm Sayfasını Aç")
+                    Text(
+                        text = "Sürüm Detayları",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         },
         confirmButton = {
             Button(
-                onClick = onOpenUpdates,
+                onClick = onOpenBrowser,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 8.dp),
                 colors = if (isCritical) {
                     ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
@@ -565,15 +603,27 @@ fun UpdateAvailableDialog(
                     )
                 } else {
                     ButtonDefaults.buttonColors()
-                }
+                },
+                modifier = Modifier.testTag("update_dialog_confirm_button")
             ) {
-                Text("Güncelleme Ekranı")
+                Text(
+                    text = "Güncelle",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         },
         dismissButton = if (!isCritical) {
             {
-                TextButton(onClick = onDismiss) {
-                    Text("Kapat")
+                TextButton(
+                    onClick = onDismiss,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = "Kapat",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         } else null

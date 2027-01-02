@@ -337,17 +337,27 @@ fun StudentResourcesScreen(
                                 },
                                 enabled = !isCompleted,
                                 shape = RoundedCornerShape(12.dp),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text(if (isCompleted) "Tamamlandı" else "+1 Test")
+                                Text(
+                                    text = if (isCompleted) "Tamamlandı" else "+1 Test",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             Button(
                                 onClick = { editingBook = book },
                                 shape = RoundedCornerShape(12.dp),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("İlerleme Gir")
+                                Text(
+                                    text = "İlerleme Gir",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
