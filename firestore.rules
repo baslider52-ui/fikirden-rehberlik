@@ -521,6 +521,22 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(notificationId);
       }
+
+      // STRICT OWNER-ONLY: KVKK Explicit Consent & Privacy Preferences
+      match /privacyPreferences/{prefId} {
+        allow get: if isOwner(userId) && prefId == 'current';
+        allow list: if false;
+        allow create, update: if isOwner(userId) && prefId == 'current' &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasOnly(['userId', 'aiConsentGranted', 'diagnosticLogsEnabled', 'kvkkNoticeAcknowledged', 'guardianConfirmed', 'policyVersion', 'updatedAt']) &&
+          incoming().aiConsentGranted is bool &&
+          incoming().diagnosticLogsEnabled is bool &&
+          incoming().kvkkNoticeAcknowledged is bool &&
+          incoming().guardianConfirmed is bool &&
+          isStr(incoming().policyVersion, 1, 32) &&
+          isValidTs(incoming().updatedAt);
+        allow delete: if isOwner(userId);
+      }
     }
 
     // --- 2. Role-Scoped Exam Summaries (No private question files!) ---
@@ -1042,10 +1058,17 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // --- 13. System Error Logs (Signed-in write, Dev Admin read/resolve) ---
+    // --- 13. System Error Logs (Bounded signed-in write, Dev Admin read/resolve) ---
     match /systemErrors/{errorId} {
       allow get, list: if isDeveloperAdmin();
-      allow create: if isSignedIn() && isValidId(errorId) && isValidTs(incoming().createdAt);
+      allow create: if isSignedIn() && isValidId(errorId) &&
+        incoming().keys().hasOnly(['userId', 'code', 'screen', 'message', 'resolved', 'createdAt']) &&
+        incoming().userId == request.auth.uid &&
+        isOptStr(incoming(), 'code', 60) &&
+        isOptStr(incoming(), 'screen', 120) &&
+        isOptStr(incoming(), 'message', 600) &&
+        isOptBool(incoming(), 'resolved') &&
+        isValidTs(incoming().createdAt);
       allow update: if isDeveloperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['resolved']);
       allow delete: if isDeveloperAdmin();
     }
@@ -1055,6 +1078,31 @@ service cloud.firestore {
       allow get, list, delete: if isSignedIn() && (resource == null || resource.data.userId == request.auth.uid);
       allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
       allow update: if isSignedIn() && resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid;
+    }
+
+    // --- 15. KVKK Personal Data Requests (Owner create/read, Dev Admin review/update) ---
+    match /privacyRequests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (
+        existing().userId == request.auth.uid || isDeveloperAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isDeveloperAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(requestId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().type in ['DATA_ACCESS', 'DATA_CORRECTION', 'DATA_DELETION', 'OBJECTION'] &&
+        incoming().status == 'RECEIVED' &&
+        isStr(incoming().note, 0, 600) &&
+        incoming().keys().hasOnly(['userId', 'type', 'note', 'status', 'createdAt', 'updatedAt']) &&
+        isValidTs(incoming().createdAt) &&
+        isValidTs(incoming().updatedAt);
+      allow update: if isDeveloperAdmin() &&
+        incoming().userId == existing().userId &&
+        incoming().type == existing().type &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+        incoming().status in ['RECEIVED', 'IN_REVIEW', 'COMPLETED', 'REJECTED'];
+      allow delete: if isDeveloperAdmin();
     }
   }
 }

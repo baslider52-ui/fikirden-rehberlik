@@ -115,7 +115,10 @@ fun StudentQuestionsScreen(
     onSelectQuizAnswer: (questionIndex: Int, optionIndex: Int) -> Unit,
     onSubmitQuiz: () -> Unit,
     onOpenNotifications: () -> Unit,
-    onBack: (() -> Unit)? = null
+    onBack: (() -> Unit)? = null,
+    aiConsentGranted: Boolean = true,
+    onGrantAiConsent: (() -> Unit)? = null,
+    onOpenPrivacySettings: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var activeSubTab by remember { mutableIntStateOf(0) } // 0 = AI Koç Sohbet, 1 = Alıştırma Testi
@@ -173,14 +176,14 @@ fun StudentQuestionsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(PureWhite)
+            .background(MaterialTheme.colorScheme.background)
             .imePadding()
     ) {
         // Ultra-clean top bar — single unified AI, no subject chip clutter
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(PureWhite)
+                .background(MaterialTheme.colorScheme.surface)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -281,7 +284,7 @@ fun StudentQuestionsScreen(
                         Surface(
                             onClick = { activeSubTab = idx },
                             shape = RoundedCornerShape(9.dp),
-                            color = if (active) PureWhite else Color.Transparent,
+                            color = if (active) MaterialTheme.colorScheme.surface else Color.Transparent,
                             shadowElevation = if (active) 1.dp else 0.dp,
                             modifier = Modifier
                                 .weight(1f)
@@ -350,7 +353,7 @@ fun StudentQuestionsScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .background(PureWhite),
+                        .background(MaterialTheme.colorScheme.background),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -368,13 +371,66 @@ fun StudentQuestionsScreen(
                 }
             }
 
+            if (!aiConsentGranted && onGrantAiConsent != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("ai_consent_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Yapay zekâ veri işleme izni gerekiyor",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Text(
+                            text = "Yazdığınız sorular ve eklediğiniz görseller hata analizi için yapay zekâ servisine iletilir. Kişisel belge veya kimlik bilgisi paylaşmayın.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Button(
+                                onClick = onGrantAiConsent,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("ai_consent_grant_button")
+                            ) {
+                                Text("İzin Ver ve Devam Et")
+                            }
+                            if (onOpenPrivacySettings != null) {
+                                OutlinedButton(
+                                    onClick = onOpenPrivacySettings,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text("Gizlilik")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Surface(color = PureWhite, modifier = Modifier.fillMaxWidth()) {
+            Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     AnimatedVisibility(visible = attachments.isNotEmpty()) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -504,7 +560,7 @@ fun StudentQuestionsScreen(
                             }
                         }
 
-                        val canSend = (messageInput.isNotBlank() || attachments.isNotEmpty()) && !state.isChatSending
+                        val canSend = aiConsentGranted && (messageInput.isNotBlank() || attachments.isNotEmpty()) && !state.isChatSending
                         Surface(
                             onClick = { dispatchSend() },
                             enabled = canSend,
@@ -525,13 +581,20 @@ fun StudentQuestionsScreen(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.Send,
                                         contentDescription = "Gönder",
-                                        tint = if (canSend) PureWhite else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
                         }
                     }
+                    Text(
+                        text = "Sorular analiz için AI servisine iletilir. Hassas kişisel veri paylaşmayın.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         } else {
@@ -687,7 +750,7 @@ private fun UnifiedChatWelcome(
     }
 
     LazyColumn(
-        modifier = modifier.background(PureWhite),
+        modifier = modifier.background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -734,7 +797,7 @@ private fun UnifiedChatWelcome(
                         Surface(
                             onClick = { onStarterClick(prompt) },
                             shape = RoundedCornerShape(14.dp),
-                            color = PureWhite,
+                            color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -877,7 +940,7 @@ private fun ChatBubbleItem(
             ) {
                 Surface(
                     shape = RoundedCornerShape(topStart = 4.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 18.dp),
-                    color = if (message.isError) MaterialTheme.colorScheme.errorContainer else PureWhite,
+                    color = if (message.isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surface,
                     border = BorderStroke(
                         width = 1.dp,
                         color = if (message.isError) MaterialTheme.colorScheme.error.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant
@@ -958,7 +1021,7 @@ private fun PracticeQuizTab(
     LazyColumn(
         modifier = modifier
             .fillMaxWidth()
-            .background(PureWhite),
+            .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -966,7 +1029,7 @@ private fun PracticeQuizTab(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = PureWhite),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {

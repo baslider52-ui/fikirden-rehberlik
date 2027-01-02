@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
+import com.example.core.AppRateLimiters
+import com.example.core.RateLimitDecision
 import com.example.model.ChatMessage
 import com.example.model.GeneratedQuiz
 import com.example.model.PrivateQuestion
@@ -97,7 +99,7 @@ class FirebaseAiRepository : AiRepository {
     private val analysisSchema = Schema.obj(
         properties = mapOf(
             "correctAnswer" to Schema.string(description = "Kısa doğru cevap veya şık (örn. B veya 42)"),
-            "errorType" to Schema.string(description = "Hata türü (Bilgi Eksikliği, İşlem Hatası, Dikkat Hatası, Kavram Yanılgısı, Soru Okuma Hatası)"),
+            "errorType" to Schema.string(description = "Hata türü (Bilgi Eksikliği, Yanlış Yorumlama, Olumsuz Soru Kökünü Kaçırma, İşlem Hatası, Dikkat Hatası, Kavram Yanılgısı, Soru Okuma Hatası)"),
             "solutionSummary" to Schema.string(description = "Adım adım Türkçe çözüm özeti"),
             "explanation" to Schema.string(description = "Öğrencinin yanlış cevabına göre anlaşılır açıklama"),
             "studyRecommendations" to Schema.array(
@@ -180,8 +182,9 @@ class FirebaseAiRepository : AiRepository {
         text(
             "Sen Fikirden Rehberlik uygulamasının tek, uzman ve samimi Türkçe yapay zeka eğitim koçusun. " +
                 "Öğrenci ayrıca ders seçmez; gönderilen soru metninden, fotoğraftan veya PDF'ten dersi ve konuyu kendin analiz edip tespit et. " +
-                "Hem soru çözümü hem konu anlatımı hem de çalışma/deneme stratejisi konusunda doğrudan yardımcı ol. " +
-                "Önce kısa bir özetle dersi/konuyu hissettir, ardından adım adım ve göz yormayan net açıklamalar yap. " +
+                "Yanlış yapılan sorularda yalnızca doğru cevabı vermekle kalma; hatanın nedenini açıkla " +
+                "(Bilgi Eksikliği, Yanlış Yorumlama, Olumsuz Soru Kökünü Kaçırma, İşlem Hatası, Dikkat Hatası, Kavram Yanılgısı). " +
+                "Uygun olduğunda benzer bir pekiştirme sorusu ve kısa tekrar önerisi sun. " +
                 "Takip sorularında önceki sohbeti hatırla ve doğal mesajlaşma akışını koru. " +
                 "Ham markdown yıldız yığınları yerine temiz düz Türkçe başlıklar ve kısa satır başları kullan."
         )
@@ -240,6 +243,12 @@ class FirebaseAiRepository : AiRepository {
         studentWrongAnswer: String,
         attachments: List<QuestionAttachment>
     ): Result<QuestionAnalysisResult> = try {
+        val rateDecision = AppRateLimiters.aiRequests.tryAcquire()
+        if (rateDecision is RateLimitDecision.Rejected) {
+            return Result.failure(
+                IllegalStateException("Çok sık istek gönderildi. Lütfen ${rateDecision.retryAfterSeconds} saniye sonra tekrar deneyin.")
+            )
+        }
         val mediaParts = withContext(Dispatchers.IO) {
             loadAttachments(context, attachments)
         }
@@ -316,6 +325,12 @@ class FirebaseAiRepository : AiRepository {
         gradeLevel: Int,
         recentQuestions: List<PrivateQuestion>
     ): Result<GeneratedQuiz> = try {
+        val rateDecision = AppRateLimiters.aiRequests.tryAcquire()
+        if (rateDecision is RateLimitDecision.Rejected) {
+            return Result.failure(
+                IllegalStateException("Çok sık istek gönderildi. Lütfen ${rateDecision.retryAfterSeconds} saniye sonra tekrar deneyin.")
+            )
+        }
         val topicsSummary = recentQuestions.take(5).joinToString("; ") { q ->
             "${q.subject} - ${q.topic.ifBlank { "Genel" }} (Hata: ${q.errorType.ifBlank { "Bilinmiyor" }})"
         }
@@ -389,6 +404,12 @@ class FirebaseAiRepository : AiRepository {
         attachments: List<QuestionAttachment>,
         onDelta: (String) -> Unit
     ): Result<String> = try {
+        val rateDecision = AppRateLimiters.aiRequests.tryAcquire()
+        if (rateDecision is RateLimitDecision.Rejected) {
+            return Result.failure(
+                IllegalStateException("Çok sık mesaj gönderildi. Lütfen ${rateDecision.retryAfterSeconds} saniye sonra tekrar deneyin.")
+            )
+        }
         val mediaParts = withContext(Dispatchers.IO) {
             loadAttachments(context, attachments)
         }

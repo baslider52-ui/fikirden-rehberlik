@@ -7,11 +7,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.AppPreferences
+import com.example.core.AppPreferencesManager
+import com.example.core.AppThemeMode
 import com.example.core.UpdateConfig
 import com.example.core.configureAppCheck
 import com.example.ui.FikirdenApp
@@ -32,7 +39,24 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.light(Color.WHITE, Color.WHITE)
         )
         setContent {
-            FikirdenTheme(darkTheme = false) {
+            val prefs by AppPreferencesManager.observe(applicationContext)
+                .collectAsStateWithLifecycle(initialValue = AppPreferences())
+            val systemDark = isSystemInDarkTheme()
+            val darkTheme = when (prefs.themeMode) {
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+                AppThemeMode.SYSTEM -> systemDark
+            }
+            LaunchedEffect(darkTheme) {
+                val barColor = if (darkTheme) Color.parseColor("#0B1220") else Color.WHITE
+                val style = if (darkTheme) {
+                    SystemBarStyle.dark(barColor)
+                } else {
+                    SystemBarStyle.light(barColor, barColor)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            FikirdenTheme(darkTheme = darkTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background

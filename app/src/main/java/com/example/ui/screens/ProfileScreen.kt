@@ -26,11 +26,12 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.ManageAccounts
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.SupportAgent
-import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -60,12 +61,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.core.AppPreferences
+import com.example.core.AppThemeMode
 import com.example.core.AppVersion
 import com.example.core.QrHelper
 import com.example.core.UpdateCheckResult
+import com.example.data.AccountDeletionResult
+import com.example.data.PrivacyRequestItem
+import com.example.data.PrivacyRequestType
 import com.example.model.UserRole
 import com.example.ui.FikirdenUiState
 import com.example.ui.components.QrCodeImage
+
+private sealed interface SettingsSubRoute {
+    data object None : SettingsSubRoute
+    data object Account : SettingsSubRoute
+    data object Privacy : SettingsSubRoute
+    data object Notifications : SettingsSubRoute
+    data object Preferences : SettingsSubRoute
+    data object Plans : SettingsSubRoute
+    data object About : SettingsSubRoute
+    data class Legal(val docType: LegalDocType) : SettingsSubRoute
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -79,12 +96,22 @@ fun ProfileScreen(
     updateResult: UpdateCheckResult = UpdateCheckResult.Idle,
     onOpenUpdates: (() -> Unit)? = null,
     onOpenDeveloperAdmin: (() -> Unit)? = null,
-    onOpenSupport: (() -> Unit)? = null
+    onOpenSupport: (() -> Unit)? = null,
+    appPrefs: AppPreferences = AppPreferences(),
+    privacyRequests: List<PrivacyRequestItem> = emptyList(),
+    isLoadingPrivacyRequests: Boolean = false,
+    isDeletingAccount: Boolean = false,
+    onSelectTheme: ((AppThemeMode) -> Unit)? = null,
+    onToggleExamReminders: ((Boolean) -> Unit)? = null,
+    onSaveConsents: ((Boolean, Boolean, Boolean) -> Unit)? = null,
+    onSubmitPrivacyRequest: ((PrivacyRequestType, String, (Result<Unit>) -> Unit) -> Unit)? = null,
+    onLoadPrivacyRequests: (() -> Unit)? = null,
+    onDeleteAccount: (((Result<AccountDeletionResult>) -> Unit) -> Unit)? = null
 ) {
     val profile = state.profile ?: return
     val clipboard = LocalClipboardManager.current
     var courseCodeInput by remember { mutableStateOf("") }
-    var showAboutScreen by remember { mutableStateOf(false) }
+    var subRoute by remember { mutableStateOf<SettingsSubRoute>(SettingsSubRoute.None) }
 
     val currentVersionLabel = remember {
         runCatching { AppVersion.parse("v${BuildConfig.VERSION_NAME}") }
@@ -92,18 +119,100 @@ fun ProfileScreen(
             .formatted()
     }
 
-    if (showAboutScreen) {
-        AboutScreen(
-            onBack = { showAboutScreen = false },
-            updateResult = updateResult,
-            onOpenUpdates = onOpenUpdates?.let { open ->
-                {
-                    showAboutScreen = false
-                    open()
+    when (val route = subRoute) {
+        SettingsSubRoute.Account -> {
+            AccountSettingsScreen(
+                profile = profile,
+                isDeleting = isDeletingAccount,
+                onDeleteAccount = { onFinished ->
+                    val handler = onDeleteAccount
+                    if (handler != null) {
+                        handler(onFinished)
+                    } else {
+                        onFinished(Result.failure(IllegalStateException("Hesap silme servisi şu an kullanılamıyor.")))
+                    }
+                },
+                onSignOut = onSignOut,
+                onBack = { subRoute = SettingsSubRoute.None }
+            )
+            return
+        }
+        SettingsSubRoute.Privacy -> {
+            PrivacySecurityScreen(
+                prefs = appPrefs,
+                requests = privacyRequests,
+                isLoadingRequests = isLoadingPrivacyRequests,
+                onSaveConsents = { ai, diag, guardian ->
+                    onSaveConsents?.invoke(ai, diag, guardian)
+                },
+                onSubmitRequest = { type, note, onFinished ->
+                    val handler = onSubmitPrivacyRequest
+                    if (handler != null) {
+                        handler(type, note, onFinished)
+                    } else {
+                        onFinished(Result.failure(IllegalStateException("Talep servisi şu an kullanılamıyor.")))
+                    }
+                },
+                onLoadRequests = { onLoadPrivacyRequests?.invoke() },
+                onOpenLegalDoc = { doc -> subRoute = SettingsSubRoute.Legal(doc) },
+                onSignOut = onSignOut,
+                onBack = { subRoute = SettingsSubRoute.None }
+            )
+            return
+        }
+        SettingsSubRoute.Notifications -> {
+            NotificationSettingsScreen(
+                prefs = appPrefs,
+                onToggleExamReminders = { enabled -> onToggleExamReminders?.invoke(enabled) },
+                onBack = { subRoute = SettingsSubRoute.None }
+            )
+            return
+        }
+        SettingsSubRoute.Preferences -> {
+            AppPreferencesScreen(
+                prefs = appPrefs,
+                updateResult = updateResult,
+                unreadSupportCount = state.unreadSupportCountForUser,
+                onSelectTheme = { mode -> onSelectTheme?.invoke(mode) },
+                onOpenSupport = {
+                    subRoute = SettingsSubRoute.None
+                    onOpenSupport?.invoke()
+                },
+                onOpenUpdates = {
+                    subRoute = SettingsSubRoute.None
+                    onOpenUpdates?.invoke()
+                },
+                onOpenPlans = { subRoute = SettingsSubRoute.Plans },
+                onOpenAbout = { subRoute = SettingsSubRoute.About },
+                onBack = { subRoute = SettingsSubRoute.None }
+            )
+            return
+        }
+        SettingsSubRoute.Plans -> {
+            InstitutionPlansScreen(onBack = { subRoute = SettingsSubRoute.Preferences })
+            return
+        }
+        SettingsSubRoute.About -> {
+            AboutScreen(
+                onBack = { subRoute = SettingsSubRoute.Preferences },
+                updateResult = updateResult,
+                onOpenUpdates = onOpenUpdates?.let { open ->
+                    {
+                        subRoute = SettingsSubRoute.None
+                        open()
+                    }
                 }
-            }
-        )
-        return
+            )
+            return
+        }
+        is SettingsSubRoute.Legal -> {
+            LegalDocViewerScreen(
+                docType = route.docType,
+                onBack = { subRoute = SettingsSubRoute.Privacy }
+            )
+            return
+        }
+        SettingsSubRoute.None -> Unit
     }
 
     LazyColumn(
@@ -466,8 +575,9 @@ fun ProfileScreen(
             }
         }
 
-        // Ayarlar > Hakkında
+        // Ayarlar: 4 sade kategori
         item {
+            val availableUpdate = updateResult as? UpdateCheckResult.UpdateAvailable
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
@@ -483,161 +593,47 @@ fun ProfileScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
-                    if (onOpenSupport != null) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 56.dp)
-                                .clickable { onOpenSupport() }
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                                .testTag("settings_support_row"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.secondaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.SupportAgent,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Destek Merkezi",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = if (state.unreadSupportCountForUser > 0) "${state.unreadSupportCountForUser} yeni yanıtınız var" else "SSS ve canlı destek talepleri",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (state.unreadSupportCountForUser > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    if (onOpenUpdates != null) {
-                        val availableUpdate = updateResult as? UpdateCheckResult.UpdateAvailable
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 56.dp)
-                                .clickable { onOpenUpdates() }
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                                .testTag("settings_updates_row"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (availableUpdate != null) MaterialTheme.colorScheme.primaryContainer
-                                        else MaterialTheme.colorScheme.secondaryContainer
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.SystemUpdate,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Uygulama Güncelleme",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = if (availableUpdate != null) {
-                                        "Yeni sürüm hazır: ${availableUpdate.release.tagName}"
-                                    } else {
-                                        "Mevcut sürüm: $currentVersionLabel"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (availableUpdate != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (availableUpdate != null) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.primary
-                                ) {
-                                    Text(
-                                        text = "Yeni",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .clickable { showAboutScreen = true }
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
-                            .testTag("settings_about_row"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Info,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.settings_about_title),
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_about_subtitle, currentVersionLabel),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.ManageAccounts,
+                        title = "Hesap",
+                        subtitle = "Profil bilgileri, e-posta, şifre ve hesap silme",
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        iconBg = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.testTag("settings_account_row"),
+                        onClick = { subRoute = SettingsSubRoute.Account }
+                    )
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.PrivacyTip,
+                        title = "Gizlilik ve Güvenlik",
+                        subtitle = "Açık rıza, oturum güvenliği, KVKK ve yasal metinler",
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        iconBg = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.testTag("settings_privacy_row"),
+                        onClick = { subRoute = SettingsSubRoute.Privacy }
+                    )
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.NotificationsActive,
+                        title = "Bildirimler",
+                        subtitle = "Sürüm uyarıları ve sınav hatırlatıcıları",
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        iconBg = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.testTag("settings_notifications_row"),
+                        onClick = { subRoute = SettingsSubRoute.Notifications }
+                    )
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.Tune,
+                        title = "Uygulama Tercihleri",
+                        subtitle = "Tema (${appPrefs.themeMode.label}), dil, destek, güncelleme ($currentVersionLabel)",
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        iconBg = MaterialTheme.colorScheme.primaryContainer,
+                        badgeText = when {
+                            availableUpdate != null -> "Yeni"
+                            state.unreadSupportCountForUser > 0 -> "${state.unreadSupportCountForUser}"
+                            else -> null
+                        },
+                        modifier = Modifier.testTag("settings_preferences_row"),
+                        onClick = { subRoute = SettingsSubRoute.Preferences }
+                    )
                 }
             }
         }

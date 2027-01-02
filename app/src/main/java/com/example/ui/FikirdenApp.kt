@@ -99,6 +99,9 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
 import com.example.core.ApkDownloadState
 import com.example.core.AppNotificationHelper
+import com.example.core.AppPreferences
+import com.example.core.AppPreferencesManager
+import com.example.core.AppThemeMode
 import com.example.core.AppUpdateManager
 import com.example.core.ExamReminderScheduler
 import com.example.core.FcmTokenManager
@@ -107,10 +110,14 @@ import com.example.core.NotificationSyncWorker
 import com.example.core.UpdateCheckResult
 import com.example.core.UpdateCheckWorker
 import com.example.core.UpdateSeverity
+import com.example.data.AccountDeletionResult
 import com.example.data.AuthHelper
 import com.example.data.EcosystemRepository
 import com.example.data.FikirdenExtensionsRepository
 import com.example.data.FikirdenRepository
+import com.example.data.PrivacyRepository
+import com.example.data.PrivacyRequestItem
+import com.example.data.PrivacyRequestType
 import com.example.model.AppointmentStatus
 import com.example.model.UserRole
 import com.example.ui.components.NotificationsBottomSheet
@@ -276,6 +283,14 @@ private fun AuthenticatedShell(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val dbId = remember(context) { context.getString(R.string.firestore_database_id) }
+    val privacyRepo = remember(dbId) { PrivacyRepository(FirebaseFirestore.getInstance(dbId)) }
+    val appPrefs by AppPreferencesManager.observe(context)
+        .collectAsStateWithLifecycle(initialValue = AppPreferences())
+
+    var privacyRequests by remember { mutableStateOf<List<PrivacyRequestItem>>(emptyList()) }
+    var isLoadingPrivacyRequests by remember { mutableStateOf(false) }
+    var isDeletingAccount by remember { mutableStateOf(false) }
 
     var updateResult by remember { mutableStateOf<UpdateCheckResult>(UpdateCheckResult.Idle) }
     var downloadState by remember { mutableStateOf<ApkDownloadState>(ApkDownloadState.Idle) }
@@ -287,6 +302,56 @@ private fun AuthenticatedShell(
     var showAiCoachOverlay by remember { mutableStateOf(false) }
     var showSupportOverlay by remember { mutableStateOf(false) }
     var subjectsInitialTab by remember { mutableIntStateOf(0) }
+
+    val handleSelectTheme: (AppThemeMode) -> Unit = { mode ->
+        scope.launch { AppPreferencesManager.setThemeMode(context, mode) }
+    }
+    val handleToggleExamReminders: (Boolean) -> Unit = { enabled ->
+        scope.launch {
+            AppPreferencesManager.setExamRemindersEnabled(context, enabled)
+            if (enabled && !state.isDeveloperAdmin) {
+                ExamReminderScheduler.syncReminders(context, state.scheduledExams)
+            }
+        }
+    }
+    val handleSaveConsents: (Boolean, Boolean, Boolean) -> Unit = { aiConsent, diagnostics, guardian ->
+        scope.launch {
+            AppPreferencesManager.setAiConsentGranted(context, aiConsent)
+            AppPreferencesManager.setDiagnosticLogsEnabled(context, diagnostics)
+            privacyRepo.saveConsentRecord(
+                aiConsentGranted = aiConsent,
+                diagnosticLogsEnabled = diagnostics,
+                kvkkNoticeAcknowledged = aiConsent || guardian,
+                guardianConfirmed = guardian
+            ).onFailure {
+                snackbarHostState.showSnackbar("Rıza kaydı sunucuya yazılamadı; yerel tercihler kaydedildi.")
+            }
+        }
+    }
+    val handleLoadPrivacyRequests: () -> Unit = {
+        scope.launch {
+            isLoadingPrivacyRequests = true
+            privacyRepo.loadMyPrivacyRequests().onSuccess { privacyRequests = it }
+            isLoadingPrivacyRequests = false
+        }
+    }
+    val handleSubmitPrivacyRequest: (PrivacyRequestType, String, (Result<Unit>) -> Unit) -> Unit = { type, note, onFinished ->
+        scope.launch {
+            val res = privacyRepo.submitPrivacyRequest(type, note).map { Unit }
+            if (res.isSuccess) {
+                privacyRepo.loadMyPrivacyRequests().onSuccess { privacyRequests = it }
+            }
+            onFinished(res)
+        }
+    }
+    val handleDeleteAccount: (((Result<AccountDeletionResult>) -> Unit) -> Unit) = { onFinished ->
+        scope.launch {
+            isDeletingAccount = true
+            val res = privacyRepo.deleteAccountAndData(context)
+            isDeletingAccount = false
+            onFinished(res)
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -332,8 +397,8 @@ private fun AuthenticatedShell(
         }
     }
 
-    LaunchedEffect(state.scheduledExams, state.isDeveloperAdmin) {
-        if (!state.isDeveloperAdmin) {
+    LaunchedEffect(state.scheduledExams, state.isDeveloperAdmin, appPrefs.examRemindersEnabled) {
+        if (!state.isDeveloperAdmin && appPrefs.examRemindersEnabled) {
             ExamReminderScheduler.syncReminders(context, state.scheduledExams)
         }
     }
@@ -447,7 +512,7 @@ private fun AuthenticatedShell(
 
     if (showUpdatesOverlay) {
         Scaffold(
-            containerColor = IceBlue,
+            containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.systemBars,
             snackbarHost = { SnackbarHost(snackbarHostState) }
         ) { pad ->
@@ -473,7 +538,7 @@ private fun AuthenticatedShell(
     // Exclusive developer-only experience: no student, parent, teacher, or course manager features
     if (state.isDeveloperAdmin) {
         Scaffold(
-            containerColor = IceBlue,
+            containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.systemBars,
             snackbarHost = { SnackbarHost(snackbarHostState) }
         ) { pad ->
@@ -529,7 +594,7 @@ private fun AuthenticatedShell(
     if (showAiCoachOverlay) {
         BackHandler { showAiCoachOverlay = false }
         Scaffold(
-            containerColor = PureWhite,
+            containerColor = MaterialTheme.colorScheme.surface,
             contentWindowInsets = WindowInsets.systemBars,
             snackbarHost = { SnackbarHost(snackbarHostState) }
         ) { pad ->
@@ -541,16 +606,34 @@ private fun AuthenticatedShell(
                 StudentQuestionsScreen(
                     state = state,
                     onSendChatMessage = { subject, text, atts ->
-                        viewModel.sendChatMessage(context, subject, text, atts)
+                        if (appPrefs.aiConsentGranted) {
+                            viewModel.sendChatMessage(context, subject, text, atts)
+                        } else {
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Lütfen önce yapay zekâ veri işleme iznini onaylayın.")
+                            }
+                        }
                     },
                     onOpenThread = viewModel::openChatThread,
                     onDeleteThread = viewModel::deleteChatThread,
                     onClearChat = viewModel::clearChat,
-                    onGenerateQuiz = viewModel::generatePracticeQuiz,
+                    onGenerateQuiz = { subject ->
+                        if (appPrefs.aiConsentGranted) {
+                            viewModel.generatePracticeQuiz(subject)
+                        } else {
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Lütfen önce yapay zekâ veri işleme iznini onaylayın.")
+                            }
+                        }
+                    },
                     onSelectQuizAnswer = viewModel::selectQuizAnswer,
                     onSubmitQuiz = viewModel::submitQuiz,
                     onOpenNotifications = { showNotificationsSheet = true },
-                    onBack = { showAiCoachOverlay = false }
+                    onBack = { showAiCoachOverlay = false },
+                    aiConsentGranted = appPrefs.aiConsentGranted,
+                    onGrantAiConsent = {
+                        handleSaveConsents(true, appPrefs.diagnosticLogsEnabled, false)
+                    }
                 )
             }
         }
@@ -567,7 +650,7 @@ private fun AuthenticatedShell(
 
     if (showSupportOverlay) {
         Scaffold(
-            containerColor = IceBlue,
+            containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.systemBars,
             snackbarHost = { SnackbarHost(snackbarHostState) }
         ) { pad ->
@@ -665,7 +748,7 @@ private fun AuthenticatedShell(
                         Column {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             NavigationBar(
-                                containerColor = PureWhite,
+                                containerColor = MaterialTheme.colorScheme.surface,
                                 tonalElevation = 0.dp
                             ) {
                                 navItems.forEachIndexed { idx, item ->
@@ -687,8 +770,8 @@ private fun AuthenticatedShell(
                                             )
                                         },
                                         colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = NavyDeep,
-                                            selectedTextColor = NavyDeep,
+                                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
                                             unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                             indicatorColor = MaterialTheme.colorScheme.primaryContainer
@@ -709,7 +792,7 @@ private fun AuthenticatedShell(
                     .padding(innerPadding)
             ) {
                 if (useRail) {
-                    NavigationRail(containerColor = PureWhite) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                         navItems.forEachIndexed { idx, item ->
                             val isSelected = selectedTab == idx
                             NavigationRailItem(
@@ -728,8 +811,8 @@ private fun AuthenticatedShell(
                                     )
                                 },
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = NavyDeep,
-                                    selectedTextColor = NavyDeep,
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
                                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     indicatorColor = MaterialTheme.colorScheme.primaryContainer
@@ -815,7 +898,17 @@ private fun AuthenticatedShell(
                                     onSignOut = onSignOut,
                                     updateResult = updateResult,
                                     onOpenUpdates = { showUpdatesOverlay = true },
-                                    onOpenSupport = { showSupportOverlay = true }
+                                    onOpenSupport = { showSupportOverlay = true },
+                                    appPrefs = appPrefs,
+                                    privacyRequests = privacyRequests,
+                                    isLoadingPrivacyRequests = isLoadingPrivacyRequests,
+                                    isDeletingAccount = isDeletingAccount,
+                                    onSelectTheme = handleSelectTheme,
+                                    onToggleExamReminders = handleToggleExamReminders,
+                                    onSaveConsents = handleSaveConsents,
+                                    onSubmitPrivacyRequest = handleSubmitPrivacyRequest,
+                                    onLoadPrivacyRequests = handleLoadPrivacyRequests,
+                                    onDeleteAccount = handleDeleteAccount
                                 )
                             }
 
@@ -843,7 +936,17 @@ private fun AuthenticatedShell(
                                     onSignOut = onSignOut,
                                     updateResult = updateResult,
                                     onOpenUpdates = { showUpdatesOverlay = true },
-                                    onOpenSupport = { showSupportOverlay = true }
+                                    onOpenSupport = { showSupportOverlay = true },
+                                    appPrefs = appPrefs,
+                                    privacyRequests = privacyRequests,
+                                    isLoadingPrivacyRequests = isLoadingPrivacyRequests,
+                                    isDeletingAccount = isDeletingAccount,
+                                    onSelectTheme = handleSelectTheme,
+                                    onToggleExamReminders = handleToggleExamReminders,
+                                    onSaveConsents = handleSaveConsents,
+                                    onSubmitPrivacyRequest = handleSubmitPrivacyRequest,
+                                    onLoadPrivacyRequests = handleLoadPrivacyRequests,
+                                    onDeleteAccount = handleDeleteAccount
                                 )
                             }
 
@@ -892,7 +995,17 @@ private fun AuthenticatedShell(
                                     onSignOut = onSignOut,
                                     updateResult = updateResult,
                                     onOpenUpdates = { showUpdatesOverlay = true },
-                                    onOpenSupport = { showSupportOverlay = true }
+                                    onOpenSupport = { showSupportOverlay = true },
+                                    appPrefs = appPrefs,
+                                    privacyRequests = privacyRequests,
+                                    isLoadingPrivacyRequests = isLoadingPrivacyRequests,
+                                    isDeletingAccount = isDeletingAccount,
+                                    onSelectTheme = handleSelectTheme,
+                                    onToggleExamReminders = handleToggleExamReminders,
+                                    onSaveConsents = handleSaveConsents,
+                                    onSubmitPrivacyRequest = handleSubmitPrivacyRequest,
+                                    onLoadPrivacyRequests = handleLoadPrivacyRequests,
+                                    onDeleteAccount = handleDeleteAccount
                                 )
                             }
 
@@ -915,7 +1028,17 @@ private fun AuthenticatedShell(
                                     onSignOut = onSignOut,
                                     updateResult = updateResult,
                                     onOpenUpdates = { showUpdatesOverlay = true },
-                                    onOpenSupport = { showSupportOverlay = true }
+                                    onOpenSupport = { showSupportOverlay = true },
+                                    appPrefs = appPrefs,
+                                    privacyRequests = privacyRequests,
+                                    isLoadingPrivacyRequests = isLoadingPrivacyRequests,
+                                    isDeletingAccount = isDeletingAccount,
+                                    onSelectTheme = handleSelectTheme,
+                                    onToggleExamReminders = handleToggleExamReminders,
+                                    onSaveConsents = handleSaveConsents,
+                                    onSubmitPrivacyRequest = handleSubmitPrivacyRequest,
+                                    onLoadPrivacyRequests = handleLoadPrivacyRequests,
+                                    onDeleteAccount = handleDeleteAccount
                                 )
                             }
 
@@ -952,7 +1075,17 @@ private fun AuthenticatedShell(
                                     onSignOut = onSignOut,
                                     updateResult = updateResult,
                                     onOpenUpdates = { showUpdatesOverlay = true },
-                                    onOpenSupport = { showSupportOverlay = true }
+                                    onOpenSupport = { showSupportOverlay = true },
+                                    appPrefs = appPrefs,
+                                    privacyRequests = privacyRequests,
+                                    isLoadingPrivacyRequests = isLoadingPrivacyRequests,
+                                    isDeletingAccount = isDeletingAccount,
+                                    onSelectTheme = handleSelectTheme,
+                                    onToggleExamReminders = handleToggleExamReminders,
+                                    onSaveConsents = handleSaveConsents,
+                                    onSubmitPrivacyRequest = handleSubmitPrivacyRequest,
+                                    onLoadPrivacyRequests = handleLoadPrivacyRequests,
+                                    onDeleteAccount = handleDeleteAccount
                                 )
                             }
                         }
@@ -994,7 +1127,7 @@ private fun StudentCenterElevatedBottomBar(
     onSelect: (Int) -> Unit
 ) {
     Surface(
-        color = PureWhite,
+        color = MaterialTheme.colorScheme.surface,
         shadowElevation = 6.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -1022,8 +1155,8 @@ private fun StudentCenterElevatedBottomBar(
                         ) {
                             Surface(
                                 shape = CircleShape,
-                                color = if (isSelected) NavyDeep else RoyalBlue,
-                                border = BorderStroke(3.dp, PureWhite),
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                                border = BorderStroke(3.dp, MaterialTheme.colorScheme.surface),
                                 modifier = Modifier
                                     .offset(y = (-8).dp)
                                     .size(48.dp)
@@ -1033,7 +1166,7 @@ private fun StudentCenterElevatedBottomBar(
                                     Icon(
                                         imageVector = if (isSelected) item.selectedIcon else item.icon,
                                         contentDescription = item.label,
-                                        tint = PureWhite,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
                                         modifier = Modifier.size(24.dp)
                                     )
                                 }
@@ -1045,7 +1178,7 @@ private fun StudentCenterElevatedBottomBar(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) NavyDeep else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.offset(y = (-6).dp)
                             )
                         }
@@ -1071,7 +1204,7 @@ private fun StudentCenterElevatedBottomBar(
                                 Icon(
                                     imageVector = if (isSelected) item.selectedIcon else item.icon,
                                     contentDescription = item.label,
-                                    tint = if (isSelected) NavyDeep else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -1082,7 +1215,7 @@ private fun StudentCenterElevatedBottomBar(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) NavyDeep else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
