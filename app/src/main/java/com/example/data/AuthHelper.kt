@@ -111,7 +111,7 @@ object AuthHelper {
         onAuthCancelled: () -> Unit = {}
     ) {
         if (!isFirebaseInitialized(context)) {
-            onAuthError("Firebase yapılandırması eksik (google-services.json bulunamadı). GitHub Secrets'a GOOGLE_SERVICES_JSON_BASE64 ekleyip yeni APK oluşturun.")
+            onAuthError("Firebase yapılandırması eksik olduğu için Google ile giriş şu an kullanılamıyor. Lütfen yöneticinizle iletişime geçin.")
             return
         }
         val activity = context.findActivity() ?: run {

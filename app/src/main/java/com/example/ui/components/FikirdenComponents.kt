@@ -542,7 +542,7 @@ fun UpdateAvailableDialog(
                     )
                 }
                 Text(
-                    text = "Güncelleme ekranından APK dosyasını indirip SHA-256 doğrulaması yapabilir veya resmi GitHub sayfasından kurabilirsiniz.",
+                    text = "Güncelleme ekranından dosyayı indirip SHA-256 doğrulaması yapabilir veya resmi sürüm sayfasından kurabilirsiniz.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -551,7 +551,7 @@ fun UpdateAvailableDialog(
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("GitHub’da Aç")
+                    Text("Sürüm Sayfasını Aç")
                 }
             }
         },

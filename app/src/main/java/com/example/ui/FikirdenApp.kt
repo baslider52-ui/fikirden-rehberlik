@@ -255,7 +255,7 @@ fun FikirdenApp(openUpdatesSignal: Int = 0) {
             AuthScreen(
                 onGoogleAuthSuccess = { currentUser = auth?.currentUser },
                 configurationWarning = if (auth == null) {
-                    "Bu APK dosyasında Firebase yapılandırması (google-services.json) eksik olduğu için Google ile giriş devre dışı. GitHub Secrets bölümüne GOOGLE_SERVICES_JSON_BASE64 ekleyip yeni APK oluşturun."
+                    "Uygulama bağlantı yapılandırması eksik olduğu için Google ile giriş şu an kullanılamıyor. Lütfen yöneticinizle iletişime geçin."
                 } else {
                     null
                 }

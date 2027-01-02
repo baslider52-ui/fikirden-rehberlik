@@ -201,7 +201,7 @@ object AppUpdateManager {
         val repo = (repoOverride ?: getConfiguredRepo(context)).trim()
         if (repo.isBlank()) return@withContext UpdateCheckResult.RepoNotConfigured
         if (!isValidRepo(repo)) {
-            return@withContext UpdateCheckResult.Error("Geçersiz GitHub depo adı. Örnek: kullaniciadi/repo-adi")
+            return@withContext UpdateCheckResult.Error("Güncelleme kanalı yapılandırması geçersiz.")
         }
 
         val nowMs = System.currentTimeMillis()
@@ -209,7 +209,7 @@ object AppUpdateManager {
         if (rateReset > nowMs) {
             return@withContext UpdateCheckResult.RateLimited(
                 resetAtMillis = rateReset,
-                message = "GitHub API istek sınırı doldu. Lütfen ${formatClockTime(rateReset)} sonrasında tekrar deneyin."
+                message = "Güncelleme sunucusu istek sınırı doldu. Lütfen ${formatClockTime(rateReset)} sonrasında tekrar deneyin."
             )
         }
 
@@ -223,7 +223,7 @@ object AppUpdateManager {
                 readTimeout = 12_000
                 instanceFollowRedirects = true
                 setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "FikirdenRehberlik-Android")
+                setRequestProperty("User-Agent", "FikirdenMentor-Android")
             }
 
             val code = connection.responseCode
@@ -282,7 +282,7 @@ object AppUpdateManager {
                     }
                     UpdateCheckResult.RateLimited(
                         resetAtMillis = resetMs,
-                        message = "GitHub istek sınırı doldu. Lütfen ${formatClockTime(resetMs)} sonrasında tekrar deneyin."
+                        message = "Güncelleme sunucusu istek sınırı doldu. Lütfen ${formatClockTime(resetMs)} sonrasında tekrar deneyin."
                     )
                 }
 
@@ -291,7 +291,7 @@ object AppUpdateManager {
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            UpdateCheckResult.Error("İnternet bağlantısı veya GitHub erişimi kontrol edilemedi.")
+            UpdateCheckResult.Error("İnternet bağlantısı veya güncelleme sunucusu kontrol edilemedi.")
         } finally {
             connection?.disconnect()
         }
@@ -381,7 +381,7 @@ object AppUpdateManager {
     ): ApkDownloadState = withContext(Dispatchers.IO) {
         val downloadUrl = release.apkDownloadUrl
         if (downloadUrl.isNullOrBlank() || !isRepoScopedDownloadUrl(downloadUrl, expectedRepo)) {
-            val state = ApkDownloadState.Failed("Güvenli GitHub APK indirme bağlantısı bulunamadı.")
+            val state = ApkDownloadState.Failed("Güvenli güncelleme indirme bağlantısı bulunamadı.")
             onState(state)
             return@withContext state
         }
@@ -390,7 +390,7 @@ object AppUpdateManager {
             ?: File(context.applicationContext.cacheDir, "updates")
         if (!dir.exists()) dir.mkdirs()
 
-        val safeFileName = (release.apkFileName ?: "fikirden-rehberlik-${release.tagName}.apk")
+        val safeFileName = (release.apkFileName ?: "fikirden-mentor-${release.tagName}.apk")
             .replace(Regex("[^A-Za-z0-9._-]"), "_")
         val targetFile = File(dir, safeFileName)
         if (targetFile.exists()) targetFile.delete()

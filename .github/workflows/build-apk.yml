@@ -1,5 +1,5 @@
 name: Android APK Build
-run-name: "Fikirden Rehberlik APK (${{ inputs.version_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || 'otomatik yeni sürüm' }})"
+run-name: "Fikirden Mentör APK (${{ inputs.version_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || 'otomatik yeni sürüm' }})"
 
 on:
   push:
@@ -20,10 +20,14 @@ on:
         default: ""
         type: string
       publish_release:
-        description: "GitHub Sürümler (Releases) sayfasında APK ile yayınla"
+        description: "GitHub Sürümler (Releases) sayfasında tek APK ile yayınla"
         required: false
         default: true
         type: boolean
+
+concurrency:
+  group: android-apk-release
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -405,13 +409,13 @@ jobs:
         run: |
           rm -rf release-apks
           mkdir -p release-apks
-          APK_NAME="fikirden-rehberlik-${VER_TAG}.apk"
+          APK_NAME="fikirden-mentor-${VER_TAG}.apk"
 
           if [ "$HAS_RELEASE" = "true" ]; then
-            SOURCE_APK=$(find app/build/outputs/apk/release -maxdepth 1 -name "*.apk" | head -n 1)
+            SOURCE_APK=$(find app/build/outputs/apk/release -maxdepth 1 -name "*.apk" ! -name "*unsigned*" ! -name "*unaligned*" | sort | head -n 1)
             APK_VARIANT="release"
           else
-            SOURCE_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name "*.apk" | head -n 1)
+            SOURCE_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name "*.apk" ! -name "*unsigned*" ! -name "*unaligned*" | sort | head -n 1)
             APK_VARIANT="debug"
           fi
 
@@ -433,28 +437,26 @@ jobs:
       - name: Upload APK and SHA-256 artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: fikirden-rehberlik-${{ steps.app_ver.outputs.version_tag }}
+          name: fikirden-mentor-${{ steps.app_ver.outputs.version_tag }}
           path: |
             release-apks/${{ steps.package_apk.outputs.apk_name }}
             release-apks/${{ steps.package_apk.outputs.apk_sha256_name }}
           retention-days: 30
           if-no-files-found: error
 
-      - name: Remove old APK assets from existing GitHub Release
+      - name: Remove all existing APK assets from target release
         if: |
           github.event_name != 'pull_request' &&
           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release != false))
         env:
           GH_TOKEN: ${{ github.token }}
           VER_TAG: ${{ steps.app_ver.outputs.version_tag }}
-          APK_NAME: ${{ steps.package_apk.outputs.apk_name }}
-          APK_SHA256_NAME: ${{ steps.package_apk.outputs.apk_sha256_name }}
         run: |
           EXISTING_ASSETS=$(gh release view "$VER_TAG" --json assets --jq '.assets[].name' 2>/dev/null || true)
           if [ -n "$EXISTING_ASSETS" ]; then
             while IFS= read -r ASSET_NAME; do
-              if [ -n "$ASSET_NAME" ] && [ "$ASSET_NAME" != "$APK_NAME" ] && [ "$ASSET_NAME" != "$APK_SHA256_NAME" ] && printf '%s' "$ASSET_NAME" | grep -qiE '\.(apk|apk\.sha256)$'; then
-                echo "Removing old release asset: $ASSET_NAME"
+              if [ -n "$ASSET_NAME" ] && printf '%s' "$ASSET_NAME" | grep -qiE '\.(apk|apk\.sha256)$'; then
+                echo "Removing previous release asset: $ASSET_NAME"
                 gh release delete-asset "$VER_TAG" "$ASSET_NAME" --yes || true
               fi
             done <<< "$EXISTING_ASSETS"
@@ -468,7 +470,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.app_ver.outputs.version_tag }}
-          name: "Fikirden Rehberlik ${{ steps.app_ver.outputs.version_tag }}"
+          name: "Fikirden Mentör ${{ steps.app_ver.outputs.version_tag }}"
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
           make_latest: "true"
@@ -476,6 +478,30 @@ jobs:
           files: |
             release-apks/${{ steps.package_apk.outputs.apk_name }}
             release-apks/${{ steps.package_apk.outputs.apk_sha256_name }}
+
+      - name: Ensure strictly single APK asset in Release
+        if: |
+          github.event_name != 'pull_request' &&
+          (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release != false)) &&
+          steps.publish_release.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER_TAG: ${{ steps.app_ver.outputs.version_tag }}
+          APK_NAME: ${{ steps.package_apk.outputs.apk_name }}
+        run: |
+          APK_ASSETS=$(gh release view "$VER_TAG" --json assets --jq '.assets[].name' 2>/dev/null | grep -iE '\.apk$' || true)
+          while IFS= read -r ASSET_NAME; do
+            if [ -n "$ASSET_NAME" ] && [ "$ASSET_NAME" != "$APK_NAME" ]; then
+              echo "Removing unexpected duplicate APK asset: $ASSET_NAME"
+              gh release delete-asset "$VER_TAG" "$ASSET_NAME" --yes || true
+            fi
+          done <<< "$APK_ASSETS"
+          FINAL_COUNT=$(gh release view "$VER_TAG" --json assets --jq '[.assets[].name | select(endswith(".apk"))] | length')
+          echo "Final .apk asset count in ${VER_TAG}: ${FINAL_COUNT}"
+          if [ "$FINAL_COUNT" != "1" ]; then
+            echo "::error::Expected strictly 1 APK asset in ${VER_TAG}, found ${FINAL_COUNT}."
+            exit 1
+          fi
 
       - name: Write build summary
         if: always()

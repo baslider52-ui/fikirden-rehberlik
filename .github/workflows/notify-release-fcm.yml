@@ -191,7 +191,7 @@ jobs:
               "message": {
                   "topic": "app_updates",
                   "notification": {
-                      "title": "Fikirden Rehberlik güncellendi!",
+                      "title": "Fikirden Mentör güncellendi!",
                       "body": "Yeni bir sürüm yayınlandı. Uygulamanı güncelleyerek yeni özelliklerden ve iyileştirmelerden yararlanabilirsin.",
                   },
                   "data": {
@@ -199,7 +199,7 @@ jobs:
                       "action": "open_updates",
                       "tag": tag,
                       "release_url": release_url,
-                      "title": "Fikirden Rehberlik güncellendi!",
+                      "title": "Fikirden Mentör güncellendi!",
                       "body": "Yeni bir sürüm yayınlandı. Uygulamanı güncelleyerek yeni özelliklerden ve iyileştirmelerden yararlanabilirsin.",
                   },
                   "android": {

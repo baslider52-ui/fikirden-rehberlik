@@ -35,7 +35,7 @@ class FikirdenMessagingService : FirebaseMessagingService() {
         val tag = data["tag"].orEmpty().trim()
         val title = message.notification?.title
             ?: data["title"]
-            ?: if (isAppUpdate) UpdateConfig.UPDATE_NOTIFICATION_TITLE else "Fikirden Rehberlik"
+            ?: if (isAppUpdate) UpdateConfig.UPDATE_NOTIFICATION_TITLE else "Fikirden Mentör"
         val body = message.notification?.body
             ?: data["body"]
             ?: if (isAppUpdate) UpdateConfig.UPDATE_NOTIFICATION_BODY else return

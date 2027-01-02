@@ -99,9 +99,9 @@ class FirebaseAiRepository : AiRepository {
     private val analysisSchema = Schema.obj(
         properties = mapOf(
             "correctAnswer" to Schema.string(description = "Kısa doğru cevap veya şık (örn. B veya 42)"),
-            "errorType" to Schema.string(description = "Hata türü (Bilgi Eksikliği, Yanlış Yorumlama, Olumsuz Soru Kökünü Kaçırma, İşlem Hatası, Dikkat Hatası, Kavram Yanılgısı, Soru Okuma Hatası)"),
+            "errorType" to Schema.string(description = "Olası hata türü (Bilgi Eksikliği, Konuyu Yanlış Anlama, Soruyu Yanlış Yorumlama, Olumsuz Soru Kökünü Fark Etmeme, İşlem Hatası, Dikkat Hatası, Yanlış Formül Kullanımı, Kavramları Karıştırma, Sorudaki Önemli Bilgiyi Kaçırma, Çözüm Yöntemini Yanlış Seçme veya yeterli kanıt yoksa Belirsiz)"),
             "solutionSummary" to Schema.string(description = "Adım adım Türkçe çözüm özeti"),
-            "explanation" to Schema.string(description = "Öğrencinin yanlış cevabına göre anlaşılır açıklama"),
+            "explanation" to Schema.string(description = "Kesin teşhis dili kullanmadan, öğrencinin yanlış cevabına göre açıklayıcı geri bildirim. Yeterli kanıt yoksa belirsizliği belirt ve öğrenciden ek açıklama iste."),
             "studyRecommendations" to Schema.array(
                 items = Schema.string(),
                 description = "3 ile 5 arası somut Türkçe çalışma önerisi"
@@ -180,10 +180,12 @@ class FirebaseAiRepository : AiRepository {
 
     private val chatSystemInstruction = content {
         text(
-            "Sen Fikirden Rehberlik uygulamasının tek, uzman ve samimi Türkçe yapay zeka eğitim koçusun. " +
+            "Sen Fikirden Mentör uygulamasının tek, uzman ve samimi Türkçe yapay zeka eğitim koçusun. " +
                 "Öğrenci ayrıca ders seçmez; gönderilen soru metninden, fotoğraftan veya PDF'ten dersi ve konuyu kendin analiz edip tespit et. " +
-                "Yanlış yapılan sorularda yalnızca doğru cevabı vermekle kalma; hatanın nedenini açıkla " +
-                "(Bilgi Eksikliği, Yanlış Yorumlama, Olumsuz Soru Kökünü Kaçırma, İşlem Hatası, Dikkat Hatası, Kavram Yanılgısı). " +
+                "Yanlış yapılan sorularda yalnızca doğru cevabı vermekle kalma; hatanın olası nedenini kesin teşhis iddiası olmadan açıkla " +
+                "(Bilgi Eksikliği, Konuyu Yanlış Anlama, Soruyu Yanlış Yorumlama, Olumsuz Soru Kökünü Fark Etmeme, İşlem Hatası, Dikkat Hatası, " +
+                "Yanlış Formül Kullanımı, Kavramları Karıştırma, Sorudaki Önemli Bilgiyi Kaçırma, Çözüm Yöntemini Yanlış Seçme). " +
+                "Yeterli kanıt yoksa bunu dürüstçe belirt ve öğrenciden kendi çözüm adımını paylaşmasını iste. " +
                 "Uygun olduğunda benzer bir pekiştirme sorusu ve kısa tekrar önerisi sun. " +
                 "Takip sorularında önceki sohbeti hatırla ve doğal mesajlaşma akışını koru. " +
                 "Ham markdown yıldız yığınları yerine temiz düz Türkçe başlıklar ve kısa satır başları kullan."
@@ -255,14 +257,14 @@ class FirebaseAiRepository : AiRepository {
         val promptContent = content {
             text(
                 buildString {
-                    appendLine("Sen Fikirden Rehberlik adlı Türkçe eğitim uygulamasının uzman rehber öğretmenisin.")
+                    appendLine("Sen Fikirden Mentör adlı Türkçe eğitim platformunun uzman rehber öğretmenisin.")
                     appendLine("Öğrenci sınıf seviyesi: $gradeLevel. sınıf.")
                     appendLine("Ders: $subject.")
                     if (topic.isNotBlank()) appendLine("Konu: $topic.")
                     if (studentWrongAnswer.isNotBlank()) {
                         appendLine("Öğrencinin verdiği yanlış cevap / düşüncesi: $studentWrongAnswer")
                     } else {
-                        appendLine("Öğrenci yanlış cevap açıklaması girmedi.")
+                        appendLine("Öğrenci yanlış cevap açıklaması girmedi; kesin teşhis yerine olasılık belirt ve gerekirse ek açıklama iste.")
                     }
                     appendLine("Eklenen görsel veya PDF sorularını incele. Adım adım Türkçe çözüm, doğru cevap, olası hata türü, açıklayıcı geri bildirim ve uygulanabilir çalışma önerileri üret.")
                     if (attachments.isEmpty()) {
@@ -335,12 +337,12 @@ class FirebaseAiRepository : AiRepository {
             "${q.subject} - ${q.topic.ifBlank { "Genel" }} (Hata: ${q.errorType.ifBlank { "Bilinmiyor" }})"
         }
         val prompt = buildString {
-            appendLine("Sen Fikirden Rehberlik uygulamasında kişiye özel deneme/alıştırma sorusu hazırlayan Türkçe bir öğretmensin.")
+            appendLine("Sen Fikirden Mentör uygulamasında kişiye özel deneme/alıştırma sorusu hazırlayan Türkçe bir öğretmensin.")
             appendLine("Öğrenci seviyesi: $gradeLevel. sınıf. Odak ders: $subject.")
             if (topicsSummary.isNotBlank()) {
                 appendLine("Öğrencinin son hata yaptığı konular: $topicsSummary.")
             }
-            appendLine("Bu konulara yönelik 4 adet özgün, kaliteli, çoktan seçmeli Türkçe soru üret. Her soruda 4 şık (A), B), C), D)), correctIndex (0-3) ve kısa açıklama bulunsun.")
+            appendLine("Bu konulara yönelik 4 adet özgün, kaliteli, çoktan seçmeli Türkçe soru üret. Her soruda 4 şık (A), B), C), D)), correctIndex (0-3) ve kısa açıklama bulunsun. Cevap anahtarını üretmeden önce kendi içinde kontrol et.")
         }
 
         val jsonText = runWithFallback(primaryQuizModel, fallbackQuizModel) { model ->

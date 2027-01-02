@@ -100,9 +100,6 @@ fun AppUpdateScreen(
 
     var configuredRepo by remember { mutableStateOf("") }
     var lastCheckMs by remember { mutableLongStateOf(0L) }
-    var showRepoDialog by remember { mutableStateOf(false) }
-    var repoInput by remember { mutableStateOf("") }
-    var repoError by remember { mutableStateOf<String?>(null) }
 
     val currentVersionLabel = remember { AppUpdateManager.currentVersionLabel() }
 
@@ -127,7 +124,7 @@ fun AppUpdateScreen(
         is UpdateCheckResult.UpdateAvailable -> updateResult.release.tagName
         is UpdateCheckResult.UpToDate -> updateResult.currentVersion
         is UpdateCheckResult.Checking -> "Kontrol ediliyor..."
-        is UpdateCheckResult.RepoNotConfigured -> "Depo ayarlanmadı"
+        is UpdateCheckResult.RepoNotConfigured -> "Yapılandırılmadı"
         else -> "Bilinmiyor"
     }
 
@@ -166,7 +163,7 @@ fun AppUpdateScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "GitHub Sürümleri üzerinden doğrulamalı güncelleme",
+                        text = "Doğrulamalı uygulama güncelleme kanalı",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -244,10 +241,10 @@ fun AppUpdateScreen(
                                         available != null -> "Yeni sürüm hazır!"
                                         updateResult is UpdateCheckResult.UpToDate -> "Uygulamanız güncel"
                                         updateResult is UpdateCheckResult.Checking -> "Sürümler kontrol ediliyor..."
-                                        updateResult is UpdateCheckResult.RepoNotConfigured -> "GitHub deposu tanımlı değil"
+                                        updateResult is UpdateCheckResult.RepoNotConfigured -> "Güncelleme kanalı tanımlı değil"
                                         updateResult is UpdateCheckResult.RateLimited -> "İstek sınırı aşıldı"
                                         updateResult is UpdateCheckResult.Error -> "Kontrol tamamlanamadı"
-                                        else -> "Fikirden Rehberlik"
+                                        else -> "Fikirden Mentör"
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
@@ -352,11 +349,7 @@ fun AppUpdateScreen(
                             )
                         } else if (updateResult is UpdateCheckResult.RepoNotConfigured) {
                             StatusMessageRow(
-                                text = if (canEditRepo) {
-                                    "Otomatik kontrol için aşağıdan GitHub deposunu (owner/repo) kaydedin."
-                                } else {
-                                    "Güncelleme kaynağı bu derlemede henüz yapılandırılmadı."
-                                },
+                                text = "Güncelleme kanalı bu derlemede henüz yapılandırılmadı.",
                                 isError = false
                             )
                         }
@@ -507,11 +500,11 @@ fun AppUpdateScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text("GitHub Sürüm Sayfasını Aç")
+                                Text("Sürüm Sayfasını Aç")
                             }
 
                             Text(
-                                text = "Güvenlik ve mağaza uyumluluğu gereği uygulama doğrudan kendi içinden paket yüklemez. İndirilen APK dosyasının bütünlüğü doğrulandıktan sonra resmi GitHub sürüm sayfası üzerinden standart kurulum yapabilirsiniz.",
+                                text = "Güvenlik ve mağaza uyumluluğu gereği uygulama doğrudan kendi içinden paket yüklemez. İndirilen dosyanın bütünlüğü doğrulandıktan sonra resmi sürüm sayfası üzerinden standart kurulum yapabilirsiniz.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -577,111 +570,8 @@ fun AppUpdateScreen(
                 }
             }
 
-            // Central GitHub repository info card
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Güncelleme Kaynağı",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = configuredRepo.ifBlank { "Henüz yapılandırılmadı" },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontFamily = FontFamily.Monospace,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (canEditRepo || configuredRepo.isBlank()) {
-                            IconButton(
-                                onClick = {
-                                    repoInput = configuredRepo
-                                    repoError = null
-                                    showRepoDialog = true
-                                },
-                                modifier = Modifier.testTag("update_edit_repo_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Edit,
-                                    contentDescription = "Depoyu düzenle",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
             item { Spacer(Modifier.height(12.dp)) }
         }
-    }
-
-    if (showRepoDialog) {
-        AlertDialog(
-            onDismissRequest = { showRepoDialog = false },
-            title = { Text("GitHub Deposunu Ayarla") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Yalnızca HTTPS GitHub Releases kaynaklarına izin verilir. Örnek: kullaniciadi/fikirden-rehberlik",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = repoInput,
-                        onValueChange = {
-                            repoInput = it
-                            repoError = null
-                        },
-                        label = { Text("owner/repo") },
-                        singleLine = true,
-                        isError = repoError != null,
-                        supportingText = repoError?.let { err -> { Text(err) } },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        scope.launch {
-                            val result = AppUpdateManager.saveConfiguredRepo(context, repoInput)
-                            result.onSuccess { saved ->
-                                configuredRepo = saved
-                                showRepoDialog = false
-                                if (saved.isNotBlank()) onCheckUpdate(saved)
-                            }.onFailure { err ->
-                                repoError = err.message ?: "Geçersiz depo adı."
-                            }
-                        }
-                    }
-                ) {
-                    Text("Kaydet")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRepoDialog = false }) {
-                    Text("İptal")
-                }
-            }
-        )
     }
 }
 

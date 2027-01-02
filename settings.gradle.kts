@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Fikirden Rehberlik"
+rootProject.name = "Fikirden Mentör"
 
 include(":app")

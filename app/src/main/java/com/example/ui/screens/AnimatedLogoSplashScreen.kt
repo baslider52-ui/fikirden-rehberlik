@@ -144,7 +144,7 @@ fun AnimatedLogoSplashScreen(
             // 0. STATIC BULB FRAME (always visible, completely fixed)
             Image(
                 painter = painterResource(id = R.drawable.logo_layer_bulb),
-                contentDescription = "Fikirden Rehberlik ampul çerçevesi",
+                contentDescription = "Fikirden Mentör ampul çerçevesi",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()

@@ -43,7 +43,6 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.core.AppVersion
 import com.example.core.UpdateCheckResult
-import com.example.ui.theme.PureWhite
 
 @Composable
 fun AboutScreen(
@@ -62,7 +61,7 @@ fun AboutScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(PureWhite)
+            .background(MaterialTheme.colorScheme.background)
     ) {
         Row(
             modifier = Modifier
@@ -104,7 +103,7 @@ fun AboutScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = PureWhite,
+                    color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Image(
